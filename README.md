@@ -54,6 +54,15 @@ cargo run --release
 
 ### 24/7 options
 
+**Raspberry Pi / low-disk devices (cross-compile)**: don't build on the device. Build on another machine and copy only the ~5 MB binary:
+```bash
+rustup target add armv7-unknown-linux-gnueabihf
+sudo apt install gcc-arm-linux-gnueabihf
+CC_armv7_unknown_linux_gnueabihf=arm-linux-gnueabihf-gcc cargo build --release --target armv7-unknown-linux-gnueabihf
+scp target/armv7-unknown-linux-gnueabihf/release/chaldea-helper pi@raspberrypi:~/
+```
+Or download the `chaldea-helper-armv7` artifact from the GitHub Actions run. Needs Pi OS Bookworm or newer (glibc 2.34+).
+
 **Docker**
 ```bash
 docker build -t chaldea-helper .
