@@ -36,6 +36,16 @@ cp .env.example .env   # then edit it
 | `STATE_PATH` | no | Default `state.json` |
 | `RUST_LOG` | no | Default `info` |
 
+## Requirements
+
+Rust **1.88+** (a recent stable). Install or update with [rustup](https://rustup.rs):
+
+```bash
+rustup update stable
+```
+
+`rust-toolchain.toml` makes rustup pick stable automatically inside this repo.
+
 ## Run
 
 ```bash
