@@ -3,7 +3,8 @@ use std::{env, path::PathBuf, time::Duration};
 
 pub struct Config {
     pub token: String,
-    pub channel_id: u64,
+    pub channel_id: Option<u64>,
+    pub dm_user_ids: Vec<u64>,
     pub blackmod_url: Option<String>,
     pub blackmod_regex: String,
     pub interval: Duration,
@@ -35,9 +36,15 @@ impl Config {
 
         let token = var("DISCORD_TOKEN").context("DISCORD_TOKEN is not set")?;
         let channel_id = var("DISCORD_CHANNEL_ID")
-            .context("DISCORD_CHANNEL_ID is not set")?
-            .parse()
-            .context("DISCORD_CHANNEL_ID must be a number")?;
+            .map(|v| v.parse().context("DISCORD_CHANNEL_ID must be a number"))
+            .transpose()?;
+        let dm_user_ids = var("DISCORD_DM_USER_IDS")
+            .map(|v| v.split(',').map(|x| x.trim().parse().context("DISCORD_DM_USER_IDS must be comma-separated numbers")).collect::<Result<Vec<u64>>>())
+            .transpose()?
+            .unwrap_or_default();
+        if channel_id.is_none() && dm_user_ids.is_empty() {
+            bail!("Set DISCORD_CHANNEL_ID and/or DISCORD_DM_USER_IDS");
+        }
         let hours: f64 = var("CHECK_INTERVAL_HOURS").unwrap_or_else(|| "3".into()).parse()
             .context("CHECK_INTERVAL_HOURS must be a number")?;
         if hours < 0.05 {
@@ -51,6 +58,7 @@ impl Config {
         Ok(Self {
             token,
             channel_id,
+            dm_user_ids,
             blackmod_url,
             blackmod_regex: var("BLACKMOD_VERSION_REGEX")
                 .unwrap_or_else(|| r"[Vv]ersion[^0-9]{0,20}(\d+\.\d+\.\d+)".into()),

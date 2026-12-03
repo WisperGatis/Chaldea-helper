@@ -8,7 +8,7 @@ use regex::Regex;
 use serenity::{
     builder::{CreateEmbed, CreateMessage},
     http::Http,
-    model::id::ChannelId,
+    model::id::{ChannelId, UserId},
 };
 use sources::Observation;
 use state::State;
@@ -25,7 +25,8 @@ async fn main() -> Result<()> {
     let re = Regex::new(&cfg.blackmod_regex)?;
     let http = sources::client()?;
     let discord = Arc::new(Http::new(&cfg.token));
-    let channel = ChannelId::new(cfg.channel_id);
+    let channel = cfg.channel_id.map(ChannelId::new);
+    let dm_users: Vec<UserId> = cfg.dm_user_ids.iter().map(|&i| UserId::new(i)).collect();
     let mut state = State::load(&cfg.state_path).await;
 
     info!("started; checking every {:?}", cfg.interval);
@@ -58,7 +59,7 @@ async fn main() -> Result<()> {
             // First run for a source only records the baseline (no spam).
             if let Some(old) = old {
                 info!("{}: {old} -> {}", obs.source, obs.version);
-                if let Err(e) = notify(&discord, channel, cfg.ping_role_id, &obs, &old).await {
+                if let Err(e) = notify(&discord, channel, &dm_users, cfg.ping_role_id, &obs, &old).await {
                     error!("discord send failed, will retry next tick: {e:#}");
                     continue; // don't record, so we retry
                 }
@@ -73,7 +74,14 @@ async fn main() -> Result<()> {
     }
 }
 
-async fn notify(http: &Http, ch: ChannelId, role: Option<u64>, o: &Observation, old: &str) -> Result<()> {
+async fn notify(
+    http: &Http,
+    ch: Option<ChannelId>,
+    dms: &[UserId],
+    role: Option<u64>,
+    o: &Observation,
+    old: &str,
+) -> Result<()> {
     let mut embed = CreateEmbed::new()
         .title("FGO JP update detected!")
         .description(format!("**{}**\n`{old}` → `{}`", o.source, o.version))
@@ -81,12 +89,38 @@ async fn notify(http: &Http, ch: ChannelId, role: Option<u64>, o: &Observation, 
     if let Some(l) = &o.link {
         embed = embed.url(l);
     }
-    let mut msg = CreateMessage::new().embed(embed);
-    if let Some(r) = role {
-        msg = msg.content(format!("<@&{r}>"));
+    let mut delivered = false;
+    let mut last_err = None;
+    if let Some(ch) = ch {
+        let mut msg = CreateMessage::new().embed(embed.clone());
+        if let Some(r) = role {
+            msg = msg.content(format!("<@&{r}>"));
+        }
+        match ch.send_message(http, msg).await {
+            Ok(_) => delivered = true,
+            Err(e) => last_err = Some(anyhow::Error::from(e)),
+        }
     }
-    ch.send_message(http, msg).await?;
-    Ok(())
+    for &u in dms {
+        // DMs fail if the user closed DMs / shares no server with the bot: log, don't abort.
+        let res = async {
+            let dm = u.create_dm_channel(http).await?;
+            dm.send_message(http, CreateMessage::new().embed(embed.clone())).await?;
+            anyhow::Ok(())
+        }
+        .await;
+        match res {
+            Ok(()) => delivered = true,
+            Err(e) => {
+                warn!("could not DM user {u}: {e:#}");
+                last_err = Some(e);
+            }
+        }
+    }
+    match (delivered, last_err) {
+        (false, Some(e)) => Err(e),
+        _ => Ok(()),
+    }
 }
 
 async fn shutdown() {

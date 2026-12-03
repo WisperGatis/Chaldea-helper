@@ -27,7 +27,8 @@ cp .env.example .env   # then edit it
 | Variable | Required | Meaning |
 |---|---|---|
 | `DISCORD_TOKEN` | yes | Bot token |
-| `DISCORD_CHANNEL_ID` | yes | Channel to notify |
+| `DISCORD_CHANNEL_ID` | one of these two | Channel to notify |
+| `DISCORD_DM_USER_IDS` | one of these two | Comma-separated user IDs to DM (right-click yourself → Copy User ID). You must share a server with the bot and allow DMs from server members. |
 | `BLACKMOD_URL` | one of these two | Page listing the FGO JP mod APK |
 | `BLACKMOD_VERSION_REGEX` | no | Regex, **first capture group** = version. Default matches `Version 2.x.x`. Check it against the real page! |
 | `CHECK_INTERVAL_HOURS` | no | Default `3` (decimals OK) |
@@ -73,6 +74,7 @@ docker run -d --restart unless-stopped --env-file .env -v chaldea-data:/data cha
 
 ## Roadmap
 
+- Answer commands sent in DMs (needs the gateway, so same milestone as `/servant`).
 - `/servant` slash command: skills and NP effects with icons, translated JP → EN. Atlas Academy's API (`api.atlasacademy.io`) already serves JP data, English translations, and image assets, so this should be mostly glue.
 - Diff the master data between versions to announce *what* changed (new servants, banners, events).
 - Checksum/size tracking of the APK as a fallback if the page has no version text.
