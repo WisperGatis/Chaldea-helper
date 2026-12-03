@@ -1,1 +1,60 @@
-# Chaldea-helper
+# Chaldea Helper ✨
+
+A 24/7 Discord bot written in Rust that tells you when a **Fate/Grand Order JP** update shows up.
+
+It watches two things every *X* hours:
+
+1. **BlackMod APK page**: the (unusual) source this bot was built for. You give it the page URL plus a regex that pulls the version out of the HTML.
+2. **Atlas Academy `/info`** (on by default): the official JP app and master-data version, so you know the real game moved too.
+
+When a version changes, the bot posts an embed in your channel (optionally pinging a role). The first run only records a baseline, so there is no spam on startup. Last-seen versions are kept in `state.json`, so restarts are safe.
+
+## Security: no tokens in the repo
+
+The bot token is read **only** from the `DISCORD_TOKEN` environment variable (or a local `.env`, which is git-ignored). `.env.example` has no secrets. If a token ever leaks, reset it in the Discord Developer Portal.
+
+## Setup
+
+1. Create an application at <https://discord.com/developers/applications>, add a **Bot**, copy its token.
+2. Invite it to your server with the `bot` scope and **Send Messages** + **Embed Links** permissions.
+3. Enable Developer Mode in Discord, right-click the target channel → **Copy Channel ID**.
+4. Configure:
+
+```bash
+cp .env.example .env   # then edit it
+```
+
+| Variable | Required | Meaning |
+|---|---|---|
+| `DISCORD_TOKEN` | yes | Bot token |
+| `DISCORD_CHANNEL_ID` | yes | Channel to notify |
+| `BLACKMOD_URL` | one of these two | Page listing the FGO JP mod APK |
+| `BLACKMOD_VERSION_REGEX` | no | Regex, **first capture group** = version. Default matches `Version 2.x.x`. Check it against the real page! |
+| `CHECK_INTERVAL_HOURS` | no | Default `3` (decimals OK) |
+| `ATLAS_CHECK` | no | Default `true` |
+| `PING_ROLE_ID` | no | Role to ping on update |
+| `STATE_PATH` | no | Default `state.json` |
+| `RUST_LOG` | no | Default `info` |
+
+## Run
+
+```bash
+cargo run --release
+```
+
+### 24/7 options
+
+**Docker**
+```bash
+docker build -t chaldea-helper .
+docker run -d --restart unless-stopped --env-file .env -v chaldea-data:/data chaldea-helper
+```
+
+**systemd**: see `chaldea-helper.service` (keeps env vars in `/etc/chaldea-helper.env`, outside the repo).
+
+## Roadmap
+
+- `/servant` slash command: skills and NP effects with icons, translated JP → EN. Atlas Academy's API (`api.atlasacademy.io`) already serves JP data, English translations, and image assets, so this should be mostly glue.
+- Diff the master data between versions to announce *what* changed (new servants, banners, events).
+- Checksum/size tracking of the APK as a fallback if the page has no version text.
+- Per-source toggles and multiple channels.

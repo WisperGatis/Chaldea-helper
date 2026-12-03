@@ -1,0 +1,101 @@
+mod config;
+mod sources;
+mod state;
+
+use anyhow::Result;
+use config::Config;
+use regex::Regex;
+use serenity::{
+    builder::{CreateEmbed, CreateMessage},
+    http::Http,
+    model::id::ChannelId,
+};
+use sources::Observation;
+use state::State;
+use std::sync::Arc;
+use tracing::{error, info, warn};
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
+        .init();
+
+    let cfg = Config::from_env()?;
+    let re = Regex::new(&cfg.blackmod_regex)?;
+    let http = sources::client()?;
+    let discord = Arc::new(Http::new(&cfg.token));
+    let channel = ChannelId::new(cfg.channel_id);
+    let mut state = State::load(&cfg.state_path).await;
+
+    info!("started; checking every {:?}", cfg.interval);
+    let mut ticker = tokio::time::interval(cfg.interval);
+    loop {
+        tokio::select! {
+            _ = ticker.tick() => {}
+            _ = shutdown() => { info!("shutting down"); return Ok(()); }
+        }
+
+        let mut seen: Vec<Observation> = Vec::new();
+        if let Some(url) = &cfg.blackmod_url {
+            match sources::blackmod(&http, url, &re).await {
+                Ok(o) => seen.push(o),
+                Err(e) => warn!("blackmod check failed: {e:#}"),
+            }
+        }
+        if cfg.atlas_check {
+            match sources::atlas_jp(&http).await {
+                Ok(o) => seen.push(o),
+                Err(e) => warn!("atlas check failed: {e:#}"),
+            }
+        }
+
+        for obs in seen {
+            let old = state.0.get(obs.source).cloned();
+            if old.as_deref() == Some(obs.version.as_str()) {
+                continue;
+            }
+            // First run for a source only records the baseline (no spam).
+            if let Some(old) = old {
+                info!("{}: {old} -> {}", obs.source, obs.version);
+                if let Err(e) = notify(&discord, channel, cfg.ping_role_id, &obs, &old).await {
+                    error!("discord send failed, will retry next tick: {e:#}");
+                    continue; // don't record, so we retry
+                }
+            } else {
+                info!("{}: baseline {}", obs.source, obs.version);
+            }
+            state.0.insert(obs.source.to_string(), obs.version);
+            if let Err(e) = state.save(&cfg.state_path).await {
+                error!("could not save state: {e:#}");
+            }
+        }
+    }
+}
+
+async fn notify(http: &Http, ch: ChannelId, role: Option<u64>, o: &Observation, old: &str) -> Result<()> {
+    let mut embed = CreateEmbed::new()
+        .title("FGO JP update detected!")
+        .description(format!("**{}**\n`{old}` → `{}`", o.source, o.version))
+        .colour(0xE5B93C);
+    if let Some(l) = &o.link {
+        embed = embed.url(l);
+    }
+    let mut msg = CreateMessage::new().embed(embed);
+    if let Some(r) = role {
+        msg = msg.content(format!("<@&{r}>"));
+    }
+    ch.send_message(http, msg).await?;
+    Ok(())
+}
+
+async fn shutdown() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        let mut term = signal(SignalKind::terminate()).expect("sigterm");
+        tokio::select! { _ = tokio::signal::ctrl_c() => {}, _ = term.recv() => {} }
+    }
+    #[cfg(not(unix))]
+    let _ = tokio::signal::ctrl_c().await;
+}
