@@ -1,0 +1,60 @@
+name: build
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Linux on ubuntu-22.04 (glibc 2.35) so binaries run on Pi OS Bookworm / Debian 12+ / Ubuntu 22.04+
+          - { name: linux-x86_64,  os: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
+          - { name: linux-aarch64, os: ubuntu-22.04, target: aarch64-unknown-linux-gnu,    pkg: gcc-aarch64-linux-gnu,    cc: aarch64-linux-gnu-gcc }
+          - { name: linux-armv7,   os: ubuntu-22.04, target: armv7-unknown-linux-gnueabihf, pkg: gcc-arm-linux-gnueabihf,  cc: arm-linux-gnueabihf-gcc }
+          - { name: windows-x86_64, os: windows-latest, target: x86_64-pc-windows-msvc, ext: .exe }
+          - { name: macos-aarch64, os: macos-latest, target: aarch64-apple-darwin }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cross toolchain
+        if: matrix.pkg
+        run: sudo apt-get update && sudo apt-get install -y ${{ matrix.pkg }}
+      - run: rustup update stable && rustup target add ${{ matrix.target }}
+      - name: Build
+        shell: bash
+        run: |
+          if [ -n "${{ matrix.cc }}" ]; then
+            export CC_$(echo ${{ matrix.target }} | tr '-' '_')=${{ matrix.cc }}
+          fi
+          cargo build --release --target ${{ matrix.target }}
+      - name: Package
+        shell: bash
+        run: |
+          mkdir out
+          cp target/${{ matrix.target }}/release/chaldea-helper${{ matrix.ext }} out/
+          cp .env.example README.md out/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chaldea-helper-${{ matrix.name }}
+          path: out/
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: dist }
+      - name: Zip and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          for d in */; do (cd "$d" && zip -qr "../${d%/}.zip" .); done
+          gh release create "${GITHUB_REF_NAME}" *.zip --repo "$GITHUB_REPOSITORY" --generate-notes

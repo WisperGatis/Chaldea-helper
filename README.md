@@ -77,19 +77,34 @@ cargo run --release
 
 ### 24/7 options
 
-**Raspberry Pi / low-disk devices (cross-compile)**: don't build on the device. Build on another machine and copy only the ~5 MB binary:
+**Pre-built binaries (any machine)**: every push builds all of these in GitHub Actions (download from the run's *Artifacts*; tag `vX.Y.Z` to get them as a GitHub Release):
+
+| Platform | Artifact |
+|---|---|
+| Linux x86-64 (PC, VPS, Oracle x86 VM) | `chaldea-helper-linux-x86_64` |
+| Linux ARM64 (Pi 3/4/5 on 64-bit OS, Oracle free ARM VM) | `chaldea-helper-linux-aarch64` |
+| Linux ARMv7 (32-bit Pi OS) | `chaldea-helper-linux-armv7` |
+| Windows x86-64 | `chaldea-helper-windows-x86_64` |
+| macOS Apple Silicon | `chaldea-helper-macos-aarch64` |
+
+Linux builds need glibc 2.34+ (Debian 12 / Pi OS Bookworm / Ubuntu 22.04 or newer). Not sure which Pi build you need? `uname -m`: `aarch64` → aarch64, `armv7l` → armv7.
+
+**Build it yourself / low-disk devices**: don't build on a small SD card. Cross-compile elsewhere and copy the ~5 MB binary:
 ```bash
-rustup target add armv7-unknown-linux-gnueabihf
-sudo apt install gcc-arm-linux-gnueabihf
-CC_armv7_unknown_linux_gnueabihf=arm-linux-gnueabihf-gcc cargo build --release --target armv7-unknown-linux-gnueabihf
-scp target/armv7-unknown-linux-gnueabihf/release/chaldea-helper pi@raspberrypi:~/
+rustup target add aarch64-unknown-linux-gnu        # or armv7-unknown-linux-gnueabihf
+sudo apt install gcc-aarch64-linux-gnu             # or gcc-arm-linux-gnueabihf
+CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc cargo build --release --target aarch64-unknown-linux-gnu
 ```
-Or download the `chaldea-helper-armv7` artifact from the GitHub Actions run. Needs Pi OS Bookworm or newer (glibc 2.34+).
+(linkers are already configured in `.cargo/config.toml`)
 
 **Docker**
 ```bash
-docker build -t chaldea-helper .
+docker build -t chaldea-helper .   # builds for whatever CPU you're on
 docker run -d --restart unless-stopped --env-file .env -v chaldea-data:/data chaldea-helper
+```
+Multi-arch image (x86-64 + ARM64 + ARMv7) in one go:
+```bash
+docker buildx build --platform linux/amd64,linux/arm64,linux/arm/v7 -t chaldea-helper .
 ```
 
 **systemd**: see `chaldea-helper.service` (keeps env vars in `/etc/chaldea-helper.env`, outside the repo).
