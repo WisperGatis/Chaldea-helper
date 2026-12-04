@@ -86,8 +86,8 @@ impl Config {
                     // FGO JP: 04:00 JST = 19:00 UTC
                     "fgo" => reset_games.push(ResetGame { name: "FGO JP", secs: hhmm("FGO_RESET_UTC", "19:00")?,
                         checklist: "• Login bonus\n• Daily quests & free AP\n• Friend Point summon" }),
-                    // NIKKE global: default is a best estimate, verify and override with NIKKE_RESET_UTC
-                    "nikke" => reset_games.push(ResetGame { name: "NIKKE", secs: hhmm("NIKKE_RESET_UTC", "20:00")?,
+                    // NIKKE global: 19:00 UTC (20:00 CET / 21:00 CEST), override with NIKKE_RESET_UTC if it ever changes
+                    "nikke" => reset_games.push(ResetGame { name: "NIKKE", secs: hhmm("NIKKE_RESET_UTC", "19:00")?,
                         checklist: "• Daily login & missions\n• Outpost rewards\n• Free shop items & arena attempts" }),
                     "" => {}
                     other => bail!("unknown game '{other}' in RESET_GAMES (use fgo,nikke)"),

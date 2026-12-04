@@ -18,7 +18,7 @@ At each game's daily reset the bot posts "🌅 daily reset!" with a short checkl
 | Game | Default reset (UTC) | Notes |
 |---|---|---|
 | FGO JP | `19:00` | 04:00 JST |
-| NIKKE | `20:00` | **Best estimate, not confirmed.** Check in-game and set `NIKKE_RESET_UTC` if it's off |
+| NIKKE | `19:00` | Same time as FGO JP. That's 20:00 in Zurich in winter and 21:00 in summer. Override with `NIKKE_RESET_UTC` if it ever changes |
 
 Set `RESET_GAMES=fgo` (or `nikke`) to limit it, or `RESET_REMINDERS=false` to turn it off.
 
