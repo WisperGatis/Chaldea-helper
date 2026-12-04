@@ -126,7 +126,24 @@ fn latest<'a>(arr: &'a [Value], key: &str) -> Vec<&'a Value> {
     best
 }
 
+/// NP type labels are Japanese on JP data; translate the known ones.
+fn np_type(t: &str) -> String {
+    const MAP: [(&str, &str); 14] = [
+        ("対人", "Anti-Unit"), ("対軍", "Anti-Army"), ("対城", "Anti-Fortress"), ("対国", "Anti-Country"),
+        ("対界", "Anti-World"), ("対粛正", "Anti-Purge"), ("対神", "Anti-Divine"), ("対魔", "Anti-Demon"),
+        ("対星", "Anti-Planet"), ("対幻想", "Anti-Fantasy"), ("結界", "Barrier"), ("対陣", "Anti-Formation"),
+        ("支援", "Support"), ("宝具", ""),
+    ];
+    if t.is_ascii() { return t.to_string(); }
+    let mut out = t.to_string();
+    for (jp, en) in MAP { out = out.replace(jp, en); }
+    out = out.replace('／', "/");
+    out.trim_matches('/').to_string()
+}
+
 pub fn view(v: &Value, region: &str) -> ServantView {
+    // JP text is Japanese: build English from structured effect data instead.
+    let synth = region == "JP";
     let skills = latest(v["skills"].as_array().map(|a| a.as_slice()).unwrap_or(&[]), "num")
         .into_iter()
         .map(|k| {
@@ -136,16 +153,16 @@ pub fn view(v: &Value, region: &str) -> ServantView {
                 (Some(a), _) => format!("Cooldown {a}"),
                 _ => String::new(),
             };
-            Ability { name: s(&k["name"]), detail: s(&k["detail"]), icon: k["icon"].as_str().map(String::from), meta }
+            Ability { name: s(&k["name"]), detail: if synth { crate::describe::describe(&k["functions"], false) } else { s(&k["detail"]) }, icon: k["icon"].as_str().map(String::from), meta }
         })
         .collect();
     let nps = latest(v["noblePhantasms"].as_array().map(|a| a.as_slice()).unwrap_or(&[]), "npNum")
         .into_iter()
         .map(|k| Ability {
             name: s(&k["name"]),
-            detail: s(&k["detail"]),
+            detail: if synth { crate::describe::describe(&k["functions"], k["functions"].to_string().contains("svals2")) } else { s(&k["detail"]) },
             icon: k["icon"].as_str().map(String::from),
-            meta: format!("{} · Rank {} · {}", match k["card"].as_str() { Some("1") => "Arts", Some("2") => "Buster", Some("3") => "Quick", Some(o) => o, None => "?" }, s(&k["rank"]), s(&k["type"])),
+            meta: format!("{} · Rank {} · {}", match k["card"].as_str() { Some("1") => "Arts", Some("2") => "Buster", Some("3") => "Quick", Some(o) => o, None => "?" }, s(&k["rank"]), np_type(&s(&k["type"]))),
         })
         .collect();
 
@@ -163,9 +180,6 @@ pub fn view(v: &Value, region: &str) -> ServantView {
     }
 }
 
-pub fn has_non_ascii(s: &str) -> bool {
-    !s.is_ascii()
-}
 
 #[cfg(test)]
 mod tests {
@@ -188,7 +202,7 @@ mod tests {
                 Some(v) => {
                     let sv = view(&v, region);
                     println!("{region}: {} skills={} nps={} portrait={:?}", sv.name, sv.skills.len(), sv.nps.len(), sv.portrait);
-                    println!("  skill1: {} | {} | {:?}", sv.skills[0].name, sv.skills[0].detail, sv.skills[0].icon);
+                    for a in sv.skills.iter().chain(sv.nps.iter()) { println!("  [{}]\n{}", a.name, a.detail); }
                     println!("  np: {} | {}", sv.nps[0].name, sv.nps[0].meta);
                 }
                 None => println!("{region}: not found"),

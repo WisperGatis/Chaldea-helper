@@ -1,6 +1,5 @@
 //! Slash commands (gateway). Currently: /servant <name> with autocomplete.
 use crate::atlas::{self, Ability, ServantEntry, ServantView};
-use crate::translate::Translator;
 use serenity::all::*;
 use std::sync::{Arc, RwLock};
 use tracing::{info, warn};
@@ -8,7 +7,6 @@ use tracing::{info, warn};
 pub struct Handler {
     pub http: reqwest::Client,
     pub servants: Arc<RwLock<Vec<ServantEntry>>>,
-    pub translator: Arc<Translator>,
 }
 
 #[async_trait]
@@ -83,8 +81,8 @@ impl Handler {
             }
         };
 
-        // Prefer official English (NA); fall back to JP + translation.
-        let (mut view, official) = match atlas::fetch_nice(&self.http, "NA", no).await {
+        // Prefer official English (NA); fall back to JP with text generated from game data.
+        let (view, official) = match atlas::fetch_nice(&self.http, "NA", no).await {
             Ok(Some(v)) => (atlas::view(&v, "NA"), true),
             _ => match atlas::fetch_nice(&self.http, "JP", no).await {
                 Ok(Some(v)) => (atlas::view(&v, "JP"), false),
@@ -96,42 +94,12 @@ impl Handler {
             },
         };
 
-        let mut note = "Official English text (NA server)";
-        if !official {
-            note = self.translate(&mut view).await;
-        }
-        Ok(embeds(&view, note))
-    }
-
-    async fn translate(&self, view: &mut ServantView) -> &'static str {
-        let mut texts: Vec<String> = Vec::new();
-        for a in view.skills.iter().chain(view.nps.iter()) {
-            for t in [&a.name, &a.detail] {
-                if atlas::has_non_ascii(t) && !texts.contains(t) {
-                    texts.push(t.clone());
-                }
-            }
-        }
-        if texts.is_empty() {
-            return "JP server (not on NA yet)";
-        }
-        let map = self.translator.translate(&self.http, &texts).await;
-        for a in view.skills.iter_mut().chain(view.nps.iter_mut()) {
-            for t in [&mut a.name, &mut a.detail] {
-                if let Some(e) = map.get(t.as_str()) {
-                    *t = e.clone();
-                }
-            }
-        }
-        if map.is_empty() {
-            if self.translator.enabled() {
-                "JP server · translation failed, showing Japanese"
-            } else {
-                "JP server · showing Japanese (set ANTHROPIC_API_KEY for auto-translation)"
-            }
+        let note = if official {
+            "Official English text (NA server)"
         } else {
-            "JP server (not on NA yet) · descriptions machine-translated, may be imperfect"
-        }
+            "JP server (not on NA yet) · English generated from game data, wording approximate"
+        };
+        Ok(embeds(&view, note))
     }
 }
 

@@ -1,9 +1,9 @@
 mod atlas;
 mod commands;
 mod config;
+mod describe;
 mod sources;
 mod state;
-mod translate;
 
 use anyhow::Result;
 use config::Config;
@@ -35,11 +35,6 @@ async fn main() -> Result<()> {
         let handler = commands::Handler {
             http: http.clone(),
             servants,
-            translator: Arc::new(translate::Translator::new(
-                cfg.anthropic_key.clone(),
-                cfg.translate_model.clone(),
-                cfg.translation_cache.clone(),
-            )),
         };
         let mut client = serenity::Client::builder(&cfg.token, serenity::all::GatewayIntents::empty())
             .event_handler(handler)

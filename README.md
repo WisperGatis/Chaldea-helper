@@ -34,8 +34,6 @@ cp .env.example .env   # then edit it
 | `CHECK_INTERVAL_HOURS` | no | Default `3` (decimals OK) |
 | `ATLAS_CHECK` | no | Default `true` |
 | `ENABLE_COMMANDS` | no | Default `true`. Enables `/servant` (keeps a gateway connection open) |
-| `ANTHROPIC_API_KEY` | no | Enables auto-translation of JP-only servants (cached in `translations.json`) |
-| `TRANSLATE_MODEL` | no | Default `claude-haiku-5-5` |
 | `PING_ROLE_ID` | no | Role to ping on update |
 | `STATE_PATH` | no | Default `state.json` |
 | `RUST_LOG` | no | Default `info` |
@@ -44,7 +42,7 @@ cp .env.example .env   # then edit it
 
 Type `/servant` and start typing: autocomplete lists matching servants and all their variants (`ibu` → both Ibuki-Douji, `ibuki saber` narrows it; the Japanese name works too). The reply has the portrait, each skill and the NP, with their icons, cooldowns, NP card and rank. Works in servers and in DMs with the bot.
 
-Text source: official English from the NA server when the servant exists there. For JP-only servants, descriptions are machine-translated with Claude if `ANTHROPIC_API_KEY` is set (cached on disk), otherwise shown in Japanese. Data and images come from [Atlas Academy](https://atlasacademy.io).
+Text source: official English from the NA server when the servant exists there. For JP-only servants the English is **generated for free from the game's structured effect data** (buff names, targets, turns, values for Lv1 → max). No paid APIs involved. Wording is approximate. Data and images come from [Atlas Academy](https://atlasacademy.io).
 
 ## Requirements
 
