@@ -11,6 +11,10 @@ pub struct Config {
     pub atlas_check: bool,
     pub state_path: PathBuf,
     pub ping_role_id: Option<u64>,
+    pub enable_commands: bool,
+    pub anthropic_key: Option<String>,
+    pub translate_model: String,
+    pub translation_cache: PathBuf,
 }
 
 fn var(name: &str) -> Option<String> {
@@ -65,6 +69,10 @@ impl Config {
             interval: Duration::from_secs_f64(hours * 3600.0),
             atlas_check,
             state_path: var("STATE_PATH").unwrap_or_else(|| "state.json".into()).into(),
+            enable_commands: var("ENABLE_COMMANDS").map(|v| v != "false" && v != "0").unwrap_or(true),
+            anthropic_key: var("ANTHROPIC_API_KEY"),
+            translate_model: var("TRANSLATE_MODEL").unwrap_or_else(|| "claude-haiku-5-5".into()),
+            translation_cache: var("TRANSLATION_CACHE").unwrap_or_else(|| "translations.json".into()).into(),
             ping_role_id: var("PING_ROLE_ID").and_then(|v| v.parse().ok()),
         })
     }

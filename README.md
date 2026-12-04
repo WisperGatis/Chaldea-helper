@@ -33,9 +33,18 @@ cp .env.example .env   # then edit it
 | `BLACKMOD_VERSION_REGEX` | no | Regex, **first capture group** = version. Default matches `Version 2.x.x`. Check it against the real page! |
 | `CHECK_INTERVAL_HOURS` | no | Default `3` (decimals OK) |
 | `ATLAS_CHECK` | no | Default `true` |
+| `ENABLE_COMMANDS` | no | Default `true`. Enables `/servant` (keeps a gateway connection open) |
+| `ANTHROPIC_API_KEY` | no | Enables auto-translation of JP-only servants (cached in `translations.json`) |
+| `TRANSLATE_MODEL` | no | Default `claude-haiku-5-5` |
 | `PING_ROLE_ID` | no | Role to ping on update |
 | `STATE_PATH` | no | Default `state.json` |
 | `RUST_LOG` | no | Default `info` |
+
+## `/servant <name>`
+
+Type `/servant` and start typing: autocomplete lists matching servants and all their variants (`ibu` → both Ibuki-Douji, `ibuki saber` narrows it; the Japanese name works too). The reply has the portrait, each skill and the NP, with their icons, cooldowns, NP card and rank. Works in servers and in DMs with the bot.
+
+Text source: official English from the NA server when the servant exists there. For JP-only servants, descriptions are machine-translated with Claude if `ANTHROPIC_API_KEY` is set (cached on disk), otherwise shown in Japanese. Data and images come from [Atlas Academy](https://atlasacademy.io).
 
 ## Requirements
 
@@ -74,8 +83,7 @@ docker run -d --restart unless-stopped --env-file .env -v chaldea-data:/data cha
 
 ## Roadmap
 
-- Answer commands sent in DMs (needs the gateway, so same milestone as `/servant`).
-- `/servant` slash command: skills and NP effects with icons, translated JP → EN. Atlas Academy's API (`api.atlasacademy.io`) already serves JP data, English translations, and image assets, so this should be mostly glue.
+- `/servant` extras: class/append passives, per-level effect values, ascension/costume art picker.
 - Diff the master data between versions to announce *what* changed (new servants, banners, events).
 - Checksum/size tracking of the APK as a fallback if the page has no version text.
 - Per-source toggles and multiple channels.

@@ -1,6 +1,9 @@
+mod atlas;
+mod commands;
 mod config;
 mod sources;
 mod state;
+mod translate;
 
 use anyhow::Result;
 use config::Config;
@@ -12,7 +15,7 @@ use serenity::{
 };
 use sources::Observation;
 use state::State;
-use std::sync::Arc;
+use std::{sync::{Arc, RwLock}, time::Duration};
 use tracing::{error, info, warn};
 
 #[tokio::main]
@@ -21,9 +24,63 @@ async fn main() -> Result<()> {
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .init();
 
-    let cfg = Config::from_env()?;
-    let re = Regex::new(&cfg.blackmod_regex)?;
+    let cfg = Arc::new(Config::from_env()?);
     let http = sources::client()?;
+
+    let poller = tokio::spawn(poll_loop(cfg.clone(), http.clone()));
+
+    if cfg.enable_commands {
+        let servants = Arc::new(RwLock::new(Vec::new()));
+        tokio::spawn(refresh_servants(http.clone(), servants.clone()));
+        let handler = commands::Handler {
+            http: http.clone(),
+            servants,
+            translator: Arc::new(translate::Translator::new(
+                cfg.anthropic_key.clone(),
+                cfg.translate_model.clone(),
+                cfg.translation_cache.clone(),
+            )),
+        };
+        let mut client = serenity::Client::builder(&cfg.token, serenity::all::GatewayIntents::empty())
+            .event_handler(handler)
+            .await?;
+        tokio::select! {
+            r = client.start() => { error!("gateway stopped: {r:?}"); }
+            _ = shutdown() => { info!("shutting down"); }
+        }
+    } else {
+        shutdown().await;
+        info!("shutting down");
+    }
+    poller.abort();
+    Ok(())
+}
+
+async fn refresh_servants(http: reqwest::Client, out: Arc<RwLock<Vec<atlas::ServantEntry>>>) {
+    loop {
+        let wait = match atlas::fetch_list(&http).await {
+            Ok(l) => {
+                info!("loaded {} servants", l.len());
+                *out.write().unwrap() = l;
+                Duration::from_secs(24 * 3600)
+            }
+            Err(e) => {
+                warn!("servant list load failed: {e:#}");
+                Duration::from_secs(600)
+            }
+        };
+        tokio::time::sleep(wait).await;
+    }
+}
+
+async fn poll_loop(cfg: Arc<Config>, http: reqwest::Client) {
+    if let Err(e) = poll_inner(&cfg, &http).await {
+        error!("poller stopped: {e:#}");
+    }
+}
+
+async fn poll_inner(cfg: &Config, http: &reqwest::Client) -> Result<()> {
+    let re = Regex::new(&cfg.blackmod_regex)?;
     let discord = Arc::new(Http::new(&cfg.token));
     let channel = cfg.channel_id.map(ChannelId::new);
     let dm_users: Vec<UserId> = cfg.dm_user_ids.iter().map(|&i| UserId::new(i)).collect();
@@ -32,20 +89,17 @@ async fn main() -> Result<()> {
     info!("started; checking every {:?}", cfg.interval);
     let mut ticker = tokio::time::interval(cfg.interval);
     loop {
-        tokio::select! {
-            _ = ticker.tick() => {}
-            _ = shutdown() => { info!("shutting down"); return Ok(()); }
-        }
+        ticker.tick().await;
 
         let mut seen: Vec<Observation> = Vec::new();
         if let Some(url) = &cfg.blackmod_url {
-            match sources::blackmod(&http, url, &re).await {
+            match sources::blackmod(http, url, &re).await {
                 Ok(o) => seen.push(o),
                 Err(e) => warn!("blackmod check failed: {e:#}"),
             }
         }
         if cfg.atlas_check {
-            match sources::atlas_jp(&http).await {
+            match sources::atlas_jp(http).await {
                 Ok(o) => seen.push(o),
                 Err(e) => warn!("atlas check failed: {e:#}"),
             }
