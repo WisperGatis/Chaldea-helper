@@ -1,7 +1,28 @@
 use anyhow::{bail, Context, Result};
 use std::{env, path::PathBuf, time::Duration};
 
+pub struct ResetGame {
+    pub name: &'static str,
+    pub secs: u64, // seconds after 00:00 UTC
+    pub checklist: &'static str,
+}
+
+fn hhmm(name: &str, default: &str) -> Result<u64> {
+    let v = var(name).unwrap_or_else(|| default.into());
+    let (h, m) = v.split_once(':').with_context(|| format!("{name} must look like HH:MM (UTC)"))?;
+    let (h, m): (u64, u64) = (h.parse()?, m.parse()?);
+    if h > 23 || m > 59 {
+        bail!("{name} must be a valid HH:MM time");
+    }
+    Ok(h * 3600 + m * 60)
+}
+
 pub struct Config {
+    pub nikke_check: bool,
+    pub nikke_bundle_id: String,
+    pub nikke_country: String,
+    pub reset_games: Vec<ResetGame>,
+    pub reset_warn_minutes: u64,
     pub token: String,
     pub channel_id: Option<u64>,
     pub dm_user_ids: Vec<u64>,
@@ -53,8 +74,25 @@ impl Config {
         }
         let atlas_check = var("ATLAS_CHECK").map(|v| v != "false" && v != "0").unwrap_or(true);
         let blackmod_url = var("BLACKMOD_URL");
-        if blackmod_url.is_none() && !atlas_check {
-            bail!("Nothing to watch: set BLACKMOD_URL and/or ATLAS_CHECK=true");
+        let nikke_check = var("NIKKE_CHECK").map(|v| v != "false" && v != "0").unwrap_or(true);
+        if blackmod_url.is_none() && !atlas_check && !nikke_check {
+            bail!("Nothing to watch: set BLACKMOD_URL, ATLAS_CHECK=true or NIKKE_CHECK=true");
+        }
+        let mut reset_games = Vec::new();
+        if var("RESET_REMINDERS").map(|v| v != "false" && v != "0").unwrap_or(true) {
+            let want = var("RESET_GAMES").unwrap_or_else(|| "fgo,nikke".into()).to_lowercase();
+            for g in want.split(',').map(str::trim) {
+                match g {
+                    // FGO JP: 04:00 JST = 19:00 UTC
+                    "fgo" => reset_games.push(ResetGame { name: "FGO JP", secs: hhmm("FGO_RESET_UTC", "19:00")?,
+                        checklist: "• Login bonus\n• Daily quests & free AP\n• Friend Point summon" }),
+                    // NIKKE global: default is a best estimate, verify and override with NIKKE_RESET_UTC
+                    "nikke" => reset_games.push(ResetGame { name: "NIKKE", secs: hhmm("NIKKE_RESET_UTC", "20:00")?,
+                        checklist: "• Daily login & missions\n• Outpost rewards\n• Free shop items & arena attempts" }),
+                    "" => {}
+                    other => bail!("unknown game '{other}' in RESET_GAMES (use fgo,nikke)"),
+                }
+            }
         }
         Ok(Self {
             token,
@@ -66,6 +104,11 @@ impl Config {
             interval: Duration::from_secs_f64(hours * 3600.0),
             atlas_check,
             state_path: var("STATE_PATH").unwrap_or_else(|| "state.json".into()).into(),
+            nikke_check,
+            nikke_bundle_id: var("NIKKE_BUNDLE_ID").unwrap_or_else(|| "com.proximabeta.nikke".into()),
+            nikke_country: var("NIKKE_STORE_COUNTRY").unwrap_or_else(|| "us".into()),
+            reset_games,
+            reset_warn_minutes: var("RESET_WARN_MINUTES").map(|v| v.parse()).transpose().context("RESET_WARN_MINUTES must be a number")?.unwrap_or(0),
             enable_commands: var("ENABLE_COMMANDS").map(|v| v != "false" && v != "0").unwrap_or(true),
             ping_role_id: var("PING_ROLE_ID").and_then(|v| v.parse().ok()),
         })

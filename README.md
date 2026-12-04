@@ -2,12 +2,25 @@
 
 A 24/7 Discord bot written in Rust that tells you when a **Fate/Grand Order JP** update shows up.
 
-It watches two things every *X* hours:
+It watches these every *X* hours:
 
 1. **BlackMod APK page**: the (unusual) source this bot was built for. You give it the page URL plus a regex that pulls the version out of the HTML.
 2. **Atlas Academy `/info`** (on by default): the official JP app and master-data version, so you know the real game moved too.
 
+3. **NIKKE (global/NA)**: store version and release notes from Apple's public lookup API (on by default).
+
 When a version changes, the bot posts an embed in your channel (optionally pinging a role). The first run only records a baseline, so there is no spam on startup. Last-seen versions are kept in `state.json`, so restarts are safe.
+
+## Daily reset reminders
+
+At each game's daily reset the bot posts "🌅 daily reset!" with a short checklist, so you never miss a day of rewards. Optionally it also warns *before* reset (`RESET_WARN_MINUTES=60`). Times use Discord timestamps, so everyone sees them in their own timezone.
+
+| Game | Default reset (UTC) | Notes |
+|---|---|---|
+| FGO JP | `19:00` | 04:00 JST |
+| NIKKE | `20:00` | **Best estimate, not confirmed.** Check in-game and set `NIKKE_RESET_UTC` if it's off |
+
+Set `RESET_GAMES=fgo` (or `nikke`) to limit it, or `RESET_REMINDERS=false` to turn it off.
 
 ## Security: no tokens in the repo
 
@@ -34,6 +47,8 @@ cp .env.example .env   # then edit it
 | `CHECK_INTERVAL_HOURS` | no | Default `3` (decimals OK) |
 | `ATLAS_CHECK` | no | Default `true` |
 | `ENABLE_COMMANDS` | no | Default `true`. Enables `/servant` (keeps a gateway connection open) |
+| `NIKKE_CHECK` | no | Default `true` |
+| `RESET_REMINDERS`, `RESET_GAMES`, `FGO_RESET_UTC`, `NIKKE_RESET_UTC`, `RESET_WARN_MINUTES` | no | See *Daily reset reminders* |
 | `PING_ROLE_ID` | no | Role to ping on update |
 | `STATE_PATH` | no | Default `state.json` |
 | `RUST_LOG` | no | Default `info` |
@@ -84,4 +99,6 @@ docker run -d --restart unless-stopped --env-file .env -v chaldea-data:/data cha
 - `/servant` extras: class/append passives, per-level effect values, ascension/costume art picker.
 - Diff the master data between versions to announce *what* changed (new servants, banners, events).
 - Checksum/size tracking of the APK as a fallback if the page has no version text.
+- Per-user `/reminders` opt-in (subscribe yourself from Discord instead of via env vars).
+- More games (the update sources and reset times are pluggable).
 - Per-source toggles and multiple channels.
