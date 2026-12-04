@@ -1,0 +1,17 @@
+# Copy to /etc/systemd/system/, put your env vars in /etc/chaldea-helper.env (chmod 600)
+[Unit]
+Description=Chaldea Helper FGO JP update bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+EnvironmentFile=/etc/chaldea-helper.env
+WorkingDirectory=/var/lib/chaldea-helper
+StateDirectory=chaldea-helper
+ExecStart=/usr/local/bin/chaldea-helper
+Restart=always
+RestartSec=10
+DynamicUser=yes
+
+[Install]
+WantedBy=multi-user.target

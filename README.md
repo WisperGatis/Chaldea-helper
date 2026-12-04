@@ -1,1 +1,119 @@
-# Chaldea-helper
+# Chaldea Helper ✨
+
+A 24/7 Discord bot written in Rust that tells you when a **Fate/Grand Order JP** update shows up.
+
+It watches these every *X* hours:
+
+1. **BlackMod APK page**: the (unusual) source this bot was built for. You give it the page URL plus a regex that pulls the version out of the HTML.
+2. **Atlas Academy `/info`** (on by default): the official JP app and master-data version, so you know the real game moved too.
+
+3. **NIKKE (global/NA)**: store version and release notes from Apple's public lookup API (on by default).
+
+When a version changes, the bot posts an embed in your channel (optionally pinging a role). The first run only records a baseline, so there is no spam on startup. Last-seen versions are kept in `state.json`, so restarts are safe.
+
+## Daily reset reminders
+
+At each game's daily reset the bot posts "🌅 daily reset!" with a short checklist, so you never miss a day of rewards. Optionally it also warns *before* reset (`RESET_WARN_MINUTES=60`). Times use Discord timestamps, so everyone sees them in their own timezone.
+
+| Game | Default reset (UTC) | Notes |
+|---|---|---|
+| FGO JP | `19:00` | 04:00 JST |
+| NIKKE | `19:00` | Same time as FGO JP. That's 20:00 in Zurich in winter and 21:00 in summer. Override with `NIKKE_RESET_UTC` if it ever changes |
+
+Set `RESET_GAMES=fgo` (or `nikke`) to limit it, or `RESET_REMINDERS=false` to turn it off.
+
+## Security: no tokens in the repo
+
+The bot token is read **only** from the `DISCORD_TOKEN` environment variable (or a local `.env`, which is git-ignored). `.env.example` has no secrets. If a token ever leaks, reset it in the Discord Developer Portal.
+
+## Setup
+
+1. Create an application at <https://discord.com/developers/applications>, add a **Bot**, copy its token.
+2. Invite it to your server with the `bot` scope and **Send Messages** + **Embed Links** permissions.
+3. Enable Developer Mode in Discord, right-click the target channel → **Copy Channel ID**.
+4. Configure:
+
+```bash
+cp .env.example .env   # then edit it
+```
+
+| Variable | Required | Meaning |
+|---|---|---|
+| `DISCORD_TOKEN` | yes | Bot token |
+| `DISCORD_CHANNEL_ID` | one of these two | Channel to notify |
+| `DISCORD_DM_USER_IDS` | one of these two | Comma-separated user IDs to DM (right-click yourself → Copy User ID). You must share a server with the bot and allow DMs from server members. |
+| `BLACKMOD_URL` | one of these two | Page listing the FGO JP mod APK |
+| `BLACKMOD_VERSION_REGEX` | no | Regex, **first capture group** = version. Default matches `Version 2.x.x`. Check it against the real page! |
+| `CHECK_INTERVAL_HOURS` | no | Default `3` (decimals OK) |
+| `ATLAS_CHECK` | no | Default `true` |
+| `ENABLE_COMMANDS` | no | Default `true`. Enables `/servant` (keeps a gateway connection open) |
+| `NIKKE_CHECK` | no | Default `true` |
+| `RESET_REMINDERS`, `RESET_GAMES`, `FGO_RESET_UTC`, `NIKKE_RESET_UTC`, `RESET_WARN_MINUTES` | no | See *Daily reset reminders* |
+| `PING_ROLE_ID` | no | Role to ping on update |
+| `STATE_PATH` | no | Default `state.json` |
+| `RUST_LOG` | no | Default `info` |
+
+## `/servant <name>`
+
+Type `/servant` and start typing: autocomplete lists matching servants and all their variants (`ibu` → both Ibuki-Douji, `ibuki saber` narrows it; the Japanese name works too). The reply has the portrait, each skill and the NP, with their icons, cooldowns, NP card and rank. Works in servers and in DMs with the bot.
+
+Text source: official English from the NA server when the servant exists there. For JP-only servants the English is **generated for free from the game's structured effect data** (buff names, targets, turns, values for Lv1 → max). No paid APIs involved. Wording is approximate. Data and images come from [Atlas Academy](https://atlasacademy.io).
+
+## Requirements
+
+Rust **1.88+** (a recent stable). Install or update with [rustup](https://rustup.rs):
+
+```bash
+rustup update stable
+```
+
+`rust-toolchain.toml` makes rustup pick stable automatically inside this repo.
+
+## Run
+
+```bash
+cargo run --release
+```
+
+### 24/7 options
+
+**Pre-built binaries (any machine)**: every push builds all of these in GitHub Actions (download from the run's *Artifacts*; tag `vX.Y.Z` to get them as a GitHub Release):
+
+| Platform | Artifact |
+|---|---|
+| Linux x86-64 (PC, VPS, Oracle x86 VM) | `chaldea-helper-linux-x86_64` |
+| Linux ARM64 (Pi 3/4/5 on 64-bit OS, Oracle free ARM VM) | `chaldea-helper-linux-aarch64` |
+| Linux ARMv7 (32-bit Pi OS) | `chaldea-helper-linux-armv7` |
+| Windows x86-64 | `chaldea-helper-windows-x86_64` |
+| macOS Apple Silicon | `chaldea-helper-macos-aarch64` |
+
+Linux builds need glibc 2.34+ (Debian 12 / Pi OS Bookworm / Ubuntu 22.04 or newer). Not sure which Pi build you need? `uname -m`: `aarch64` → aarch64, `armv7l` → armv7.
+
+**Build it yourself / low-disk devices**: don't build on a small SD card. Cross-compile elsewhere and copy the ~5 MB binary:
+```bash
+rustup target add aarch64-unknown-linux-gnu        # or armv7-unknown-linux-gnueabihf
+sudo apt install gcc-aarch64-linux-gnu             # or gcc-arm-linux-gnueabihf
+CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc cargo build --release --target aarch64-unknown-linux-gnu
+```
+(linkers are already configured in `.cargo/config.toml`)
+
+**Docker**
+```bash
+docker build -t chaldea-helper .   # builds for whatever CPU you're on
+docker run -d --restart unless-stopped --env-file .env -v chaldea-data:/data chaldea-helper
+```
+Multi-arch image (x86-64 + ARM64 + ARMv7) in one go:
+```bash
+docker buildx build --platform linux/amd64,linux/arm64,linux/arm/v7 -t chaldea-helper .
+```
+
+**systemd**: see `chaldea-helper.service` (keeps env vars in `/etc/chaldea-helper.env`, outside the repo).
+
+## Roadmap
+
+- `/servant` extras: class/append passives, per-level effect values, ascension/costume art picker.
+- Diff the master data between versions to announce *what* changed (new servants, banners, events).
+- Checksum/size tracking of the APK as a fallback if the page has no version text.
+- Per-user `/reminders` opt-in (subscribe yourself from Discord instead of via env vars).
+- More games (the update sources and reset times are pluggable).
+- Per-source toggles and multiple channels.
