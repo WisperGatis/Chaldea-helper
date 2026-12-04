@@ -2,8 +2,10 @@ mod atlas;
 mod commands;
 mod config;
 mod describe;
+mod nikke;
 mod notify;
 mod reset;
+mod search;
 mod sources;
 mod state;
 
@@ -32,9 +34,13 @@ async fn main() -> Result<()> {
     if cfg.enable_commands {
         let servants = Arc::new(RwLock::new(Vec::new()));
         tokio::spawn(refresh_servants(http.clone(), servants.clone()));
+        let nikkes = Arc::new(RwLock::new(Vec::new()));
+        tokio::spawn(refresh_nikkes(http.clone(), cfg.nikke_api.clone(), nikkes.clone()));
         let handler = commands::Handler {
             http: http.clone(),
             servants,
+            nikkes,
+            nikke_api: cfg.nikke_api.clone(),
         };
         let mut client = serenity::Client::builder(&cfg.token, serenity::all::GatewayIntents::empty())
             .event_handler(handler)
@@ -62,6 +68,23 @@ async fn refresh_servants(http: reqwest::Client, out: Arc<RwLock<Vec<atlas::Serv
             }
             Err(e) => {
                 warn!("servant list load failed: {e:#}");
+                Duration::from_secs(600)
+            }
+        };
+        tokio::time::sleep(wait).await;
+    }
+}
+
+async fn refresh_nikkes(http: reqwest::Client, base: String, out: Arc<RwLock<Vec<nikke::NikkeEntry>>>) {
+    loop {
+        let wait = match nikke::fetch_list(&http, &base).await {
+            Ok(l) => {
+                info!("loaded {} nikkes", l.len());
+                *out.write().unwrap() = l;
+                Duration::from_secs(6 * 3600) // new Nikkes land often; refresh more than daily
+            }
+            Err(e) => {
+                warn!("nikke list load failed: {e:#}");
                 Duration::from_secs(600)
             }
         };

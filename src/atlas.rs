@@ -1,4 +1,5 @@
 //! Atlas Academy API: servant list (for autocomplete) and servant details.
+use crate::search::{normalize, words_of, Searchable};
 use anyhow::{Context, Result};
 use reqwest::Client;
 use serde_json::Value;
@@ -13,10 +14,6 @@ pub struct ServantEntry {
     haystack: String, // normalized name + class + original name
     words: Vec<String>, // normalized words of name/class/original, for prefix matching
     name_norm: String,
-}
-
-pub fn normalize(s: &str) -> String {
-    s.chars().filter(|c| c.is_alphanumeric()).flat_map(|c| c.to_lowercase()).collect()
 }
 
 pub fn title_case(s: &str) -> String {
@@ -40,7 +37,7 @@ pub async fn fetch_list(http: &Client) -> Result<Vec<ServantEntry>> {
         let class = title_case(s["className"].as_str().unwrap_or("?"));
         out.push(ServantEntry {
             collection_no: no,
-            words: format!("{name} {class} {original}").split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(normalize).collect(),
+            words: words_of(&format!("{name} {class} {original}")),
             haystack: normalize(&format!("{name} {class} {original}")),
             name_norm: normalize(&name),
             name, class,
@@ -50,33 +47,11 @@ pub async fn fetch_list(http: &Client) -> Result<Vec<ServantEntry>> {
     Ok(out)
 }
 
-/// Every whitespace-separated token must match the start of a word in name/class/JP name
-/// ("ibu" -> all Ibuki-Douji variants, "ibuki saber" narrows by class). If nothing matches that
-/// way, fall back to substring matching. Empty query -> newest servants.
-pub fn search<'a>(list: &'a [ServantEntry], query: &str, limit: usize) -> Vec<&'a ServantEntry> {
-    let tokens: Vec<String> = query.split_whitespace().map(normalize).filter(|t| !t.is_empty()).collect();
-    let run = |by_word: bool| -> Vec<&'a ServantEntry> {
-        let mut hits: Vec<&ServantEntry> = list
-            .iter()
-            .filter(|s| {
-                tokens.iter().all(|t| {
-                    if by_word { s.words.iter().any(|w| w.starts_with(t.as_str())) } else { s.haystack.contains(t.as_str()) }
-                })
-            })
-            .collect();
-        hits.sort_by(|a, b| {
-            let pa = tokens.first().map_or(true, |t| a.name_norm.starts_with(t.as_str()));
-            let pb = tokens.first().map_or(true, |t| b.name_norm.starts_with(t.as_str()));
-            pb.cmp(&pa).then(b.collection_no.cmp(&a.collection_no))
-        });
-        hits
-    };
-    let mut hits = run(true);
-    if hits.is_empty() {
-        hits = run(false);
-    }
-    hits.truncate(limit);
-    hits
+impl Searchable for ServantEntry {
+    fn words(&self) -> &[String] { &self.words }
+    fn haystack(&self) -> &str { &self.haystack }
+    fn name_norm(&self) -> &str { &self.name_norm }
+    fn order(&self) -> u64 { self.collection_no as u64 }
 }
 
 /// `None` when the region doesn't have this servant (404).
@@ -191,6 +166,7 @@ mod tests {
     async fn live_search_and_view() {
         let http = Client::new();
         let list = fetch_list(&http).await.unwrap();
+        use crate::search::search;
         for q in ["Ibu", "ibuki douji", "ibuki saber", "伊吹", ""] {
             let r: Vec<_> = search(&list, q, 25).iter().map(|s| format!("{} {} #{}", s.name, s.class, s.collection_no)).collect();
             println!("{q:?} -> {r:?}");
