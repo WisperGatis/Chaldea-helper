@@ -12,6 +12,7 @@ mod reset;
 mod search;
 mod sources;
 mod state;
+mod wuwa;
 mod zzz;
 
 use anyhow::Result;
@@ -51,6 +52,8 @@ async fn main() -> Result<()> {
         tokio::spawn(refresh_genshin(http.clone(), cfg.genshin_api.clone(), genshin.clone()));
         let hsr = Arc::new(RwLock::new(hsr::HsrIndex::default()));
         tokio::spawn(refresh_hsr(http.clone(), cfg.hsr_api.clone(), hsr.clone()));
+        let wuwa = Arc::new(RwLock::new(wuwa::WuwaIndex::default()));
+        tokio::spawn(refresh_wuwa(http.clone(), cfg.wuwa_api.clone(), wuwa.clone()));
         let handler = commands::Handler {
             http: http.clone(),
             servants,
@@ -64,6 +67,8 @@ async fn main() -> Result<()> {
             genshin_api: cfg.genshin_api.clone(),
             hsr,
             hsr_api: cfg.hsr_api.clone(),
+            wuwa,
+            wuwa_api: cfg.wuwa_api.clone(),
         };
         let mut client = serenity::Client::builder(&cfg.token, serenity::all::GatewayIntents::empty())
             .event_handler(handler)
@@ -193,6 +198,23 @@ async fn refresh_hsr(http: reqwest::Client, base: String, out: Arc<RwLock<hsr::H
             }
             Err(e) => {
                 warn!("hsr list load failed: {e:#}");
+                Duration::from_secs(600)
+            }
+        };
+        tokio::time::sleep(wait).await;
+    }
+}
+
+async fn refresh_wuwa(http: reqwest::Client, base: String, out: Arc<RwLock<wuwa::WuwaIndex>>) {
+    loop {
+        let wait = match wuwa::fetch_index(&http, &base).await {
+            Ok(idx) => {
+                info!("loaded {} wuwa resonators (v{})", idx.chars.len(), idx.version);
+                *out.write().unwrap() = idx;
+                Duration::from_secs(6 * 3600)
+            }
+            Err(e) => {
+                warn!("wuwa list load failed: {e:#}");
                 Duration::from_secs(600)
             }
         };

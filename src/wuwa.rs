@@ -1,0 +1,371 @@
+//! Wuthering Waves Resonator data from nanoka.cc (English text, portraits, icons, multi-lang search).
+use crate::search::{normalize, words_of, Searchable};
+use anyhow::{anyhow, Context, Result};
+use regex::Regex;
+use reqwest::Client;
+use serde_json::Value;
+
+#[derive(Default)]
+pub struct WuwaIndex {
+    pub version: String,
+    pub chars: Vec<WuwaEntry>,
+}
+
+pub struct WuwaEntry {
+    pub id: String,
+    pub name: String,
+    pub jp_name: Option<String>,
+    pub rarity: u8,
+    pub element: &'static str,
+    pub weapon: &'static str,
+    order: u64,
+    haystack: String,
+    words: Vec<String>,
+    name_norm: String,
+}
+
+impl Searchable for WuwaEntry {
+    fn words(&self) -> &[String] { &self.words }
+    fn haystack(&self) -> &str { &self.haystack }
+    fn name_norm(&self) -> &str { &self.name_norm }
+    fn order(&self) -> u64 { self.order }
+}
+
+pub struct Skill {
+    pub label: String,
+    pub name: String,
+    pub desc: String,
+    pub icon: Option<String>,
+}
+
+pub struct WuwaView {
+    pub name: String,
+    pub jp_name: Option<String>,
+    pub url: String,
+    pub rarity: u8,
+    pub element: &'static str,
+    pub weapon: &'static str,
+    pub title: String,
+    pub region: String,
+    pub thumb: Option<String>,
+    pub portrait: Option<String>,
+    pub skills: Vec<Skill>,
+}
+
+fn st(v: &Value) -> &str {
+    v.as_str().unwrap_or("")
+}
+
+fn weapon_label(id: u64) -> &'static str {
+    match id {
+        1 => "Broadblade",
+        2 => "Sword",
+        3 => "Pistols",
+        4 => "Gauntlets",
+        5 => "Rectifier",
+        _ => "Weapon",
+    }
+}
+
+fn element_label(id: u64) -> &'static str {
+    match id {
+        1 => "Glacio",
+        2 => "Fusion",
+        3 => "Electro",
+        4 => "Aero",
+        5 => "Spectro",
+        6 => "Havoc",
+        _ => "Unknown",
+    }
+}
+
+fn asset_url(base: &str, unreal_path: &str) -> Option<String> {
+    let rel = unreal_path
+        .strip_prefix("/Game/Aki/UI/")
+        .or_else(|| unreal_path.strip_prefix('/'))?;
+    let without_obj = rel.split('.').next().unwrap_or(rel);
+    if without_obj.is_empty() {
+        None
+    } else {
+        Some(format!("{base}/assets/ww/{without_obj}.webp"))
+    }
+}
+
+fn display_name(raw_name: &str, icon: &str) -> (String, &'static str) {
+    if raw_name.starts_with("Rover") {
+        if icon.contains("_4_UI") {
+            (format!("{raw_name} (Male)"), "Male Rover 漂泊者")
+        } else if icon.contains("_5_UI") {
+            (format!("{raw_name} (Female)"), "Female Rover 漂泊者")
+        } else {
+            (raw_name.to_string(), "漂泊者")
+        }
+    } else {
+        (raw_name.to_string(), "")
+    }
+}
+
+fn parse_chars(v: &Value) -> Result<Vec<WuwaEntry>> {
+    let obj = v.as_object().context("wuwa character list was not a JSON object")?;
+    let mut out = Vec::with_capacity(obj.len());
+    for (id, c) in obj {
+        let raw_en = st(&c["en"]);
+        if raw_en.is_empty() {
+            continue;
+        }
+        let icon = st(&c["icon"]);
+        let (name, extra_rover) = display_name(raw_en, icon);
+        let ja = st(&c["ja"]);
+        let zh = st(&c["zh"]);
+        let ko = st(&c["ko"]);
+        let nick = st(&c["nickname"]);
+        let rarity = c["rank"].as_u64().unwrap_or(4) as u8;
+        let weapon = weapon_label(c["weapon"].as_u64().unwrap_or(0));
+        let element = element_label(c["element"].as_u64().unwrap_or(0));
+        let order = id.parse::<u64>().unwrap_or(0);
+        let text = format!("{name} {extra_rover} {nick} {ja} {zh} {ko} {element} {weapon} {rarity}star");
+        out.push(WuwaEntry {
+            id: id.clone(),
+            order,
+            words: words_of(&text),
+            haystack: normalize(&text),
+            name_norm: normalize(&name),
+            name,
+            jp_name: if ja.is_empty() { None } else { Some(ja.to_string()) },
+            rarity,
+            element,
+            weapon,
+        });
+    }
+    Ok(out)
+}
+
+pub async fn fetch_index(http: &Client, base: &str) -> Result<WuwaIndex> {
+    let manifest: Value = http
+        .get(format!("{base}/manifest.json"))
+        .send().await?.error_for_status()?
+        .json().await.context("nanoka manifest was not JSON")?;
+    let ww = &manifest["ww"];
+    let version = ww["live"]
+        .as_str()
+        .or_else(|| ww["latest"].as_str())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| anyhow!("no ww version in nanoka manifest"))?
+        .to_string();
+
+    let v: Value = http
+        .get(format!("{base}/ww/{version}/character.json"))
+        .send().await?.error_for_status()?
+        .json().await.context("wuwa character list was not JSON")?;
+    let chars = parse_chars(&v)?;
+    Ok(WuwaIndex { version, chars })
+}
+
+struct Formatter {
+    title_re: Regex,
+    cus_ipt_re: Regex,
+    cus_sap_re: Regex,
+    param_re: Regex,
+    tag_re: Regex,
+}
+
+impl Formatter {
+    fn new() -> Self {
+        Self {
+            title_re: Regex::new(r"(?s)<size=\d+><color=Title>(.*?)</color></size>").unwrap(),
+            cus_ipt_re: Regex::new(r"\{Cus:Ipt,[^}]*PC=([^\s}]+)[^}]*\}").unwrap(),
+            cus_sap_re: Regex::new(r"\{Cus:Sap,[^}]*P=([^\s}]+)[^}]*\}").unwrap(),
+            param_re: Regex::new(r"\{(\d+)\}").unwrap(),
+            tag_re: Regex::new(r"</?[a-zA-Z_][^>]*>").unwrap(),
+        }
+    }
+
+    fn format(&self, raw: &str, params: &[String]) -> String {
+        let s = raw.replace("\\n", "\n");
+        let s = self.title_re.replace_all(&s, "**$1**");
+        let s = self.cus_ipt_re.replace_all(&s, "$1");
+        let s = self.cus_sap_re.replace_all(&s, "$1");
+        let s = self.param_re.replace_all(&s, |caps: &regex::Captures| {
+            let idx = caps[1].parse::<usize>().ok();
+            idx.and_then(|i| params.get(i))
+                .map(|v| format!("**{v}**"))
+                .unwrap_or_else(|| caps[0].to_string())
+        });
+        let s = self.tag_re.replace_all(&s, "");
+        s.trim().to_string()
+    }
+}
+
+fn parse_view(base: &str, id: &str, c: &Value, jp_name: Option<String>) -> WuwaView {
+    let fmt = Formatter::new();
+    let icon_path = st(&c["icon"]);
+    let (name, _) = display_name(st(&c["name"]), icon_path);
+    let rarity = c["rarity"].as_u64().unwrap_or(4) as u8;
+    let element = element_label(c["element"].as_u64().unwrap_or(0));
+    let weapon = weapon_label(c["weapon"].as_u64().unwrap_or(0));
+    let raw_title = st(&c["nick_name"]);
+    let title = if raw_title.contains("Customer Service") || raw_title.contains("error occurred") {
+        String::new()
+    } else {
+        raw_title.to_string()
+    };
+    let info = &c["chara_info"];
+    let region_parts: Vec<&str> = [st(&info["country"]), st(&info["influence"])]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect();
+    let region = region_parts.join(" · ");
+
+    let thumb = asset_url(base, icon_path);
+    let portrait = asset_url(base, st(&c["background"]));
+
+    // Collect skills from skill_trees sorted by node key.
+    let mut nodes: Vec<(u64, &Value)> = c["skill_trees"]
+        .as_object()
+        .map(|m| {
+            m.iter()
+                .filter_map(|(k, v)| Some((k.parse::<u64>().ok()?, v)))
+                .collect()
+        })
+        .unwrap_or_default();
+    nodes.sort_by_key(|(k, _)| *k);
+
+    let extract = |sk: &Value| -> (String, String, Option<String>) {
+        let sname = st(&sk["name"]).to_string();
+        let params: Vec<String> = sk["param"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+            .unwrap_or_default();
+        let sdesc = fmt.format(st(&sk["desc"]), &params);
+        let sicon = asset_url(base, st(&sk["icon"]));
+        (sname, sdesc, sicon)
+    };
+
+    let mut skills = Vec::new();
+    const ORDER: [&str; 6] = [
+        "Normal Attack",
+        "Resonance Skill",
+        "Forte Circuit",
+        "Resonance Liberation",
+        "Intro Skill",
+        "Outro Skill",
+    ];
+    for want in ORDER {
+        for (_, node) in &nodes {
+            let sk = &node["skill"];
+            if sk["type"].as_str() != Some(want) {
+                continue;
+            }
+            let (sname, sdesc, sicon) = extract(sk);
+            if !sname.is_empty() && !sdesc.is_empty() {
+                skills.push(Skill {
+                    label: want.into(),
+                    name: sname,
+                    desc: sdesc,
+                    icon: sicon,
+                });
+            }
+        }
+    }
+
+    // Group Inherent Skills into one compact embed.
+    let mut inherent_parts = Vec::new();
+    let mut inherent_icon = None;
+    for (_, node) in &nodes {
+        let sk = &node["skill"];
+        if sk["type"].as_str() != Some("Inherent Skill") {
+            continue;
+        }
+        let (sname, sdesc, sicon) = extract(sk);
+        if !sname.is_empty() && !sdesc.is_empty() {
+            if inherent_icon.is_none() {
+                inherent_icon = sicon;
+            }
+            inherent_parts.push(format!("**{sname}**\n{sdesc}"));
+        }
+    }
+    if !inherent_parts.is_empty() {
+        skills.push(Skill {
+            label: "Inherent Skills".into(),
+            name: "Passives".into(),
+            desc: inherent_parts.join("\n\n"),
+            icon: inherent_icon,
+        });
+    }
+
+    WuwaView {
+        name,
+        jp_name,
+        url: format!("https://ww.nanoka.cc/character/{id}"),
+        rarity,
+        element,
+        weapon,
+        title,
+        region,
+        thumb,
+        portrait,
+        skills,
+    }
+}
+
+pub async fn fetch_view(
+    http: &Client,
+    base: &str,
+    version: &str,
+    id: &str,
+    jp_name: Option<String>,
+) -> Result<Option<WuwaView>> {
+    let r = http
+        .get(format!("{base}/ww/{version}/en/character/{id}.json"))
+        .send()
+        .await?;
+    if r.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    let c: Value = r.error_for_status()?.json().await.context("wuwa detail was not JSON")?;
+    Ok(Some(parse_view(base, id, &c, jp_name)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::search::search;
+
+    #[test]
+    fn cleans_wuwa_markup_and_params() {
+        let fmt = Formatter::new();
+        let raw = "<size=40><color=Title>Basic Attack</color></size>\n{Cus:Ipt,Touch=Tap PC=Press Gamepad=Press} to deal <color=Dark>Havoc DMG</color> equal to {0} and gain <SapTag=0>{1}</SapTag> {Cus:Sap,S=point P=points SapTag=0}.";
+        assert_eq!(
+            fmt.format(raw, &["300%".into(), "2".into()]),
+            "**Basic Attack**\nPress to deal Havoc DMG equal to **300%** and gain **2** points."
+        );
+    }
+
+    #[tokio::test]
+    #[ignore] // network: cargo test -- --ignored --nocapture
+    async fn live() {
+        let http = Client::new();
+        let base = "https://static.nanoka.cc";
+        let idx = fetch_index(&http, base).await.unwrap();
+        println!("WuWa {} -> {} chars", idx.version, idx.chars.len());
+        assert!(idx.chars.len() > 40);
+        for q in ["changli", "jinhsi", "rover havoc", "散華", ""] {
+            let r: Vec<_> = search(&idx.chars, q, 6)
+                .iter()
+                .map(|c| format!("{} [★{} {} {}]", c.name, c.rarity, c.element, c.weapon))
+                .collect();
+            println!("{q:?} -> {r:?}");
+        }
+        let raw_tag = Regex::new(r"</?[a-zA-Z_][^>]*>|\{Cus:|\{\d+\}").unwrap();
+        for q in ["changli", "yangyang xuanling"] {
+            let ch = search(&idx.chars, q, 1)[0];
+            let v = fetch_view(&http, base, &idx.version, &ch.id, ch.jp_name.clone()).await.unwrap().unwrap();
+            println!("=== {} ({:?}) | ★{} {} {} | {} ===", v.name, v.jp_name, v.rarity, v.element, v.weapon, v.title);
+            assert!(v.skills.len() >= 6);
+            for sk in &v.skills {
+                assert!(!raw_tag.is_match(&sk.desc), "raw tag in {} {}: {}", v.name, sk.name, sk.desc);
+                println!("  [{}] {} (len={})", sk.label, sk.name, sk.desc.chars().count());
+            }
+        }
+    }
+}

@@ -1,4 +1,4 @@
-//! Slash commands (gateway): /servant, /nikke, /student, /agent, /bd2, /genshin and /hsr.
+//! Slash commands (gateway): /servant, /nikke, /student, /agent, /bd2, /genshin, /hsr and /wuwa.
 use crate::atlas::{self, Ability, ServantEntry, ServantView};
 use crate::bd2::{self, Bd2Entry, Bd2View};
 use crate::bluearchive::{StudentEntry, StudentView};
@@ -6,6 +6,7 @@ use crate::genshin::{self, GenshinIndex, GenshinView};
 use crate::hsr::{self, HsrIndex, HsrView};
 use crate::nikke::{self, NikkeEntry, NikkeView};
 use crate::search::search;
+use crate::wuwa::{self, WuwaIndex, WuwaView};
 use crate::zzz::{self, AgentView, ZzzIndex};
 use serenity::all::*;
 use std::sync::{Arc, RwLock};
@@ -24,6 +25,8 @@ pub struct Handler {
     pub genshin_api: String,
     pub hsr: Arc<RwLock<HsrIndex>>,
     pub hsr_api: String,
+    pub wuwa: Arc<RwLock<WuwaIndex>>,
+    pub wuwa_api: String,
 }
 
 #[async_trait]
@@ -79,7 +82,14 @@ impl EventHandler for Handler {
                     .required(true)
                     .set_autocomplete(true),
             );
-        match Command::set_global_commands(&ctx.http, vec![cmd, nikke_cmd, student_cmd, agent_cmd, bd2_cmd, genshin_cmd, hsr_cmd]).await {
+        let wuwa_cmd = CreateCommand::new("wuwa")
+            .description("Show a Wuthering Waves Resonator's skills and Forte (English)")
+            .add_option(
+                CreateCommandOption::new(CommandOptionType::String, "name", "Resonator name, start typing to search")
+                    .required(true)
+                    .set_autocomplete(true),
+            );
+        match Command::set_global_commands(&ctx.http, vec![cmd, nikke_cmd, student_cmd, agent_cmd, bd2_cmd, genshin_cmd, hsr_cmd, wuwa_cmd]).await {
             Ok(cmds) => {
                 let names: Vec<&str> = cmds.iter().map(|c| c.name.as_str()).collect();
                 info!("registered {} global commands: {}", names.len(), names.join(", "));
@@ -142,6 +152,13 @@ impl EventHandler for Handler {
                             .map(|c| (format!("{} — ★{} {} ({})", c.name, c.rarity, c.path, c.element), c.id.clone()))
                             .collect()
                     }
+                    "wuwa" => {
+                        let idx = self.wuwa.read().unwrap();
+                        search(&idx.chars, &q, 25)
+                            .into_iter()
+                            .map(|c| (format!("{} — ★{} {} {}", c.name, c.rarity, c.element, c.weapon), c.id.clone()))
+                            .collect()
+                    }
                     _ => {
                         let list = self.servants.read().unwrap();
                         search(&list, &q, 25)
@@ -158,7 +175,7 @@ impl EventHandler for Handler {
                     warn!("autocomplete failed: {e:#}");
                 }
             }
-            Interaction::Command(cmd) if matches!(cmd.data.name.as_str(), "servant" | "nikke" | "student" | "agent" | "bd2" | "genshin" | "hsr") => {
+            Interaction::Command(cmd) if matches!(cmd.data.name.as_str(), "servant" | "nikke" | "student" | "agent" | "bd2" | "genshin" | "hsr" | "wuwa") => {
                 let arg = cmd.data.options().iter().find_map(|o| match o.value {
                     ResolvedValue::String(s) => Some(s.to_string()),
                     _ => None,
@@ -173,6 +190,7 @@ impl EventHandler for Handler {
                     "bd2" => self.bd2(&arg),
                     "genshin" => self.genshin(&arg).await,
                     "hsr" => self.hsr(&arg).await,
+                    "wuwa" => self.wuwa(&arg).await,
                     _ => self.servant(&arg).await,
                 };
                 let edit = match res {
@@ -189,6 +207,32 @@ impl EventHandler for Handler {
 }
 
 impl Handler {
+    async fn wuwa(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
+        let (version, id, jp_name) = {
+            let idx = self.wuwa.read().unwrap();
+            if idx.chars.is_empty() {
+                return Err("Wuthering Waves database is still loading, try again in a moment (╥﹏╥)".into());
+            }
+            let entry = idx
+                .chars
+                .iter()
+                .find(|c| c.id.eq_ignore_ascii_case(arg))
+                .or_else(|| search(&idx.chars, arg, 1).first().copied());
+            let Some(c) = entry else {
+                return Err(format!("No Wuthering Waves Resonator found for `{arg}` (≧﹏≦)"));
+            };
+            (idx.version.clone(), c.id.clone(), c.jp_name.clone())
+        };
+        match wuwa::fetch_view(&self.http, &self.wuwa_api, &version, &id, jp_name).await {
+            Ok(Some(v)) => Ok(wuwa_embeds(&v)),
+            Ok(None) => Err("Resonator not found in the Wuthering Waves database.".into()),
+            Err(e) => {
+                warn!("wuwa fetch failed: {e:#}");
+                Err("The Wuthering Waves database didn't answer, try again in a moment (╥﹏╥)".into())
+            }
+        }
+    }
+
     async fn genshin(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
         let (version, id, jp_name) = {
             let idx = self.genshin.read().unwrap();
@@ -685,6 +729,54 @@ fn hsr_embeds(v: &HsrView) -> Vec<CreateEmbed> {
         let mut e = CreateEmbed::new()
             .title(format!("{}: {}", s.label, s.name))
             .description(format!("{}{meta}", trunc(&s.desc, cap.min(3500))))
+            .colour(colour);
+        if let Some(i) = &s.icon { e = e.thumbnail(i); }
+        out.push(e);
+    }
+    out.truncate(10);
+    out
+}
+
+fn wuwa_embeds(v: &WuwaView) -> Vec<CreateEmbed> {
+    let colour = match v.element {
+        "Glacio" => 0x41AEFB,
+        "Fusion" => 0xF0744E,
+        "Electro" => 0xB46BFF,
+        "Aero" => 0x55FFB5,
+        "Spectro" => 0xF8E56C,
+        "Havoc" => 0xE649A6,
+        _ => 0xE5B93C,
+    };
+    let stars = "★".repeat(v.rarity as usize);
+    let title = match &v.jp_name {
+        Some(jp) => format!("{} ({jp})", v.name),
+        None => v.name.clone(),
+    };
+    let mut lines = vec![format!("**{stars}** · {} · {}", v.element, v.weapon)];
+    let sub: Vec<&str> = [v.title.as_str(), v.region.as_str()]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect();
+    if !sub.is_empty() {
+        lines.push(sub.join(" · "));
+    }
+    let mut main = CreateEmbed::new()
+        .title(title)
+        .url(&v.url)
+        .description(lines.join("\n"))
+        .colour(colour)
+        .footer(CreateEmbedFooter::new("Wuthering Waves · nanoka.cc"));
+    if let Some(p) = &v.portrait { main = main.image(p); }
+    if let Some(t) = &v.thumb { main = main.thumbnail(t); }
+
+    let lens: Vec<usize> = v.skills.iter().map(|s| s.desc.chars().count()).collect();
+    let caps = budget_lengths(&lens, 5000);
+
+    let mut out = vec![main];
+    for (s, cap) in v.skills.iter().zip(caps) {
+        let mut e = CreateEmbed::new()
+            .title(format!("{}: {}", s.label, s.name))
+            .description(trunc(&s.desc, cap.min(3500)))
             .colour(colour);
         if let Some(i) = &s.icon { e = e.thumbnail(i); }
         out.push(e);
