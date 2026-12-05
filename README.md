@@ -46,7 +46,7 @@ cp .env.example .env   # then edit it
 | `BLACKMOD_VERSION_REGEX` | no | Regex, **first capture group** = version. Default matches `Version 2.x.x`. Check it against the real page! |
 | `CHECK_INTERVAL_HOURS` | no | Default `3` (decimals OK) |
 | `ATLAS_CHECK` | no | Default `true` |
-| `ENABLE_COMMANDS` | no | Default `true`. Enables `/servant`, `/nikke`, `/student`, `/agent`, `/bd2`, `/genshin`, `/hsr`, `/resonator`, `/weapon` and `/tier-list` (keeps a gateway connection open) |
+| `ENABLE_COMMANDS` | no | Default `true`. Enables `/servant`, `/nikke`, `/student`, `/agent`, `/bd2`, `/genshin`, `/hsr`, `/resonator`, `/arknights`, `/endfield`, `/weapon` and `/tier-list` (keeps a gateway connection open) |
 | `NIKKE_CHECK` | no | Default `true` |
 | `NIKKE_API_URL` | no | Default `https://nikke-api.pages.dev` (data source for `/nikke`) |
 | `SCHALEDB_URL` | no | Default `https://schaledb.com` (data source for `/student`) |
@@ -55,6 +55,9 @@ cp .env.example .env   # then edit it
 | `GENSHIN_API_URL` | no | Default `https://static.nanoka.cc` (data source for `/genshin` & `/weapon genshin`) |
 | `HSR_API_URL` | no | Default `https://static.nanoka.cc` (data source for `/hsr` & `/weapon hsr`) |
 | `WUWA_API_URL` | no | Default `https://static.nanoka.cc` (data source for `/resonator` & `/weapon wuwa`) |
+| `ARKNIGHTS_API_URL` | no | Default `ArknightsAssets/ArknightsGamedata` EN excel base URL (data source for `/arknights`) |
+| `ARKNIGHTS_IMG_URL` | no | Default `yuanyan3060/ArknightsGameResource` base URL (icons & portraits for `/arknights`) |
+| `ENDFIELD_API_URL` | no | Default `https://api.dotgg.gg` (data source for `/endfield` & `/weapon endfield`) |
 | `RESET_REMINDERS`, `RESET_GAMES`, `FGO_RESET_UTC`, `NIKKE_RESET_UTC`, `RESET_WARN_MINUTES` | no | See *Daily reset reminders* |
 | `PING_ROLE_ID` | no | Role to ping on update |
 | `STATE_PATH` | no | Default `state.json` |
@@ -108,17 +111,30 @@ Same idea for **Wuthering Waves**: `/resonator` searches Resonators (`changli`, 
 
 Data and images come from [nanoka.cc](https://ww.nanoka.cc) (unofficial, free, non-commercial; game content © Kuro Games). Point `WUWA_API_URL` at a mirror to switch.
 
-## `/weapon <wuwa|genshin|hsr|zzz> <name>`
+## `/arknights <name>`
+
+Same idea for **Arknights**: start typing (`silverash`, `wisadel`, `surtr`, `amiya`…) and autocomplete lists matching Operators. The reply shows the E2/E1 portrait, rarity, class/branch, position, E2 max stats (HP/ATK/DEF/RES/DP/Block), Trait, Talents, and Skills at M3 with SP costs, recovery/trigger types and skill icons.
+
+Data comes from [ArknightsGamedata](https://github.com/ArknightsAssets/ArknightsGamedata) and images from [ArknightsGameResource](https://github.com/yuanyan3060/ArknightsGameResource) (unofficial, free, non-commercial; game content © Hypergryph / Yostar).
+
+## `/endfield <name>`
+
+Same idea for **Arknights: Endfield**: start typing (`laevatain`, `endministrator`, `perlica`, `gilberta`…) and autocomplete lists matching Operators. The reply shows the portrait, rarity, class, element, weapon type, faction, Lv.90 stats, Basic Attack, Battle Skill, Combo Skill, Ultimate and Talents.
+
+Data and images come from [Endfield.gg / DotGG](https://endfield.gg) (unofficial, free, non-commercial; game content © Hypergryph / GRYPHLINE). Point `ENDFIELD_API_URL` at a mirror to switch.
+
+## `/weapon <wuwa|genshin|hsr|zzz|endfield> <name>`
 
 Weapon, Light Cone and W-Engine lookup separated by game (all with autocomplete, max-level stats, passive scaling and official icons):
 - `/weapon wuwa <name>` — Wuthering Waves weapons (Lv.90 stats, R1 → R5)
 - `/weapon genshin <name>` — Genshin Impact weapons (Lv.90 stats, R1 & R5)
 - `/weapon hsr <name>` — Honkai: Star Rail Light Cones (Lv.80 HP/ATK/DEF, S1 → S5)
 - `/weapon zzz <name>` — Zenless Zone Zero W-Engines (Lv.60 stats, U1 & U5)
+- `/weapon endfield <name>` — Arknights: Endfield weapons (Lv.90 ATK, weapon skills Lv.1 → Lv.9)
 
 ## `/tier-list <game>`
 
-Shows a summary card with a clickable link, mode/tier overview table, extra resources and banner image pointing to the most reputable community tier list for each supported game (FGO GamePress/AppMedia, NIKKE Prydwen, Blue Archive Midokuni/SchaleGG, ZZZ Prydwen, Brown Dust 2 DotGG, Genshin Impact KeqingMains/Game8, HSR Prydwen, Wuthering Waves Prydwen).
+Shows a summary card with a clickable link, mode/tier overview table, extra resources and banner image pointing to the most reputable community tier list for all 10 supported games (FGO, NIKKE, Blue Archive, ZZZ, Brown Dust 2, Genshin Impact, HSR, Wuthering Waves, Arknights, Arknights: Endfield).
 
 ## Requirements
 

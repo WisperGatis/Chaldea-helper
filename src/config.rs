@@ -26,6 +26,9 @@ pub struct Config {
     pub genshin_api: String,
     pub hsr_api: String,
     pub wuwa_api: String,
+    pub arknights_api: String,
+    pub arknights_img: String,
+    pub endfield_api: String,
     pub nikke_bundle_id: String,
     pub nikke_country: String,
     pub reset_games: Vec<ResetGame>,
@@ -119,6 +122,15 @@ impl Config {
             genshin_api: var("GENSHIN_API_URL").unwrap_or_else(|| "https://static.nanoka.cc".into()).trim_end_matches('/').to_string(),
             hsr_api: var("HSR_API_URL").unwrap_or_else(|| "https://static.nanoka.cc".into()).trim_end_matches('/').to_string(),
             wuwa_api: var("WUWA_API_URL").unwrap_or_else(|| "https://static.nanoka.cc".into()).trim_end_matches('/').to_string(),
+            arknights_api: var("ARKNIGHTS_API_URL")
+                .unwrap_or_else(|| "https://raw.githubusercontent.com/ArknightsAssets/ArknightsGamedata/master/en/gamedata/excel".into())
+                .trim_end_matches('/')
+                .to_string(),
+            arknights_img: var("ARKNIGHTS_IMG_URL")
+                .unwrap_or_else(|| "https://raw.githubusercontent.com/yuanyan3060/ArknightsGameResource/main".into())
+                .trim_end_matches('/')
+                .to_string(),
+            endfield_api: var("ENDFIELD_API_URL").unwrap_or_else(|| "https://api.dotgg.gg".into()).trim_end_matches('/').to_string(),
             nikke_bundle_id: var("NIKKE_BUNDLE_ID").unwrap_or_else(|| "com.proximabeta.nikke".into()),
             nikke_country: var("NIKKE_STORE_COUNTRY").unwrap_or_else(|| "us".into()),
             reset_games,
