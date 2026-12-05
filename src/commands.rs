@@ -1,5 +1,6 @@
-//! Slash commands (gateway). Currently: /servant <name> with autocomplete.
+//! Slash commands (gateway): /servant, /nikke and /student with autocomplete.
 use crate::atlas::{self, Ability, ServantEntry, ServantView};
+use crate::bluearchive::{StudentEntry, StudentView};
 use crate::nikke::{self, NikkeEntry, NikkeView};
 use crate::search::search;
 use serenity::all::*;
@@ -11,6 +12,7 @@ pub struct Handler {
     pub servants: Arc<RwLock<Vec<ServantEntry>>>,
     pub nikkes: Arc<RwLock<Vec<NikkeEntry>>>,
     pub nikke_api: String,
+    pub students: Arc<RwLock<Vec<StudentEntry>>>,
 }
 
 #[async_trait]
@@ -31,7 +33,14 @@ impl EventHandler for Handler {
                     .required(true)
                     .set_autocomplete(true),
             );
-        if let Err(e) = Command::set_global_commands(&ctx.http, vec![cmd, nikke_cmd]).await {
+        let student_cmd = CreateCommand::new("student")
+            .description("Show a Blue Archive student's skills (English, with icons)")
+            .add_option(
+                CreateCommandOption::new(CommandOptionType::String, "name", "Student name, start typing to search")
+                    .required(true)
+                    .set_autocomplete(true),
+            );
+        if let Err(e) = Command::set_global_commands(&ctx.http, vec![cmd, nikke_cmd, student_cmd]).await {
             warn!("could not register commands: {e:#}");
         }
     }
@@ -40,18 +49,28 @@ impl EventHandler for Handler {
         match i {
             Interaction::Autocomplete(ac) => {
                 let q = ac.data.autocomplete().map(|a| a.value.to_string()).unwrap_or_default();
-                let choices: Vec<(String, String)> = if ac.data.name == "nikke" {
-                    let list = self.nikkes.read().unwrap();
-                    search(&list, &q, 25)
-                        .into_iter()
-                        .map(|n| (format!("{} — {} {} (Burst {})", n.name, n.rarity, n.class, n.burst), n.id.to_string()))
-                        .collect()
-                } else {
-                    let list = self.servants.read().unwrap();
-                    search(&list, &q, 25)
-                        .into_iter()
-                        .map(|s| (format!("{} — {} ★{} (#{})", s.name, s.class, s.rarity, s.collection_no), s.collection_no.to_string()))
-                        .collect()
+                let choices: Vec<(String, String)> = match ac.data.name.as_str() {
+                    "nikke" => {
+                        let list = self.nikkes.read().unwrap();
+                        search(&list, &q, 25)
+                            .into_iter()
+                            .map(|n| (format!("{} — {} {} (Burst {})", n.name, n.rarity, n.class, n.burst), n.id.to_string()))
+                            .collect()
+                    }
+                    "student" => {
+                        let list = self.students.read().unwrap();
+                        search(&list, &q, 25)
+                            .into_iter()
+                            .map(|s| (format!("{} — ★{} {} · {} ({})", s.name, s.rarity, s.role, s.bullet_type, s.school), s.id.to_string()))
+                            .collect()
+                    }
+                    _ => {
+                        let list = self.servants.read().unwrap();
+                        search(&list, &q, 25)
+                            .into_iter()
+                            .map(|s| (format!("{} — {} ★{} (#{})", s.name, s.class, s.rarity, s.collection_no), s.collection_no.to_string()))
+                            .collect()
+                    }
                 };
                 let mut resp = CreateAutocompleteResponse::new();
                 for (n, v) in choices {
@@ -61,7 +80,7 @@ impl EventHandler for Handler {
                     warn!("autocomplete failed: {e:#}");
                 }
             }
-            Interaction::Command(cmd) if cmd.data.name == "servant" || cmd.data.name == "nikke" => {
+            Interaction::Command(cmd) if matches!(cmd.data.name.as_str(), "servant" | "nikke" | "student") => {
                 let arg = cmd.data.options().iter().find_map(|o| match o.value {
                     ResolvedValue::String(s) => Some(s.to_string()),
                     _ => None,
@@ -69,7 +88,11 @@ impl EventHandler for Handler {
                 if cmd.defer(&ctx.http).await.is_err() {
                     return;
                 }
-                let res = if cmd.data.name == "nikke" { self.nikke(&arg).await } else { self.servant(&arg).await };
+                let res = match cmd.data.name.as_str() {
+                    "nikke" => self.nikke(&arg).await,
+                    "student" => self.student(&arg),
+                    _ => self.servant(&arg).await,
+                };
                 let edit = match res {
                     Ok(embeds) => EditInteractionResponse::new().embeds(embeds),
                     Err(msg) => EditInteractionResponse::new().content(msg),
@@ -84,6 +107,21 @@ impl EventHandler for Handler {
 }
 
 impl Handler {
+    fn student(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
+        let list = self.students.read().unwrap();
+        if list.is_empty() {
+            return Err("Blue Archive database is still loading, try again in a moment (╥﹏╥)".into());
+        }
+        let found = match arg.parse::<u64>() {
+            Ok(id) => list.iter().find(|s| s.id == id),
+            Err(_) => search(&list, arg, 1).first().copied(),
+        };
+        match found {
+            Some(s) => Ok(student_embeds(&s.view)),
+            None => Err(format!("No Blue Archive student found for `{arg}` (≧﹏≦)")),
+        }
+    }
+
     async fn nikke(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
         let id = match arg.parse::<u64>() {
             Ok(n) => n,
@@ -191,5 +229,44 @@ fn nikke_embeds(v: &NikkeView) -> Vec<CreateEmbed> {
         if let Some(i) = &s.icon { e = e.thumbnail(i); }
         out.push(e);
     }
+    out
+}
+
+fn student_embeds(v: &StudentView) -> Vec<CreateEmbed> {
+    let colour = match v.bullet_raw.as_str() {
+        "Explosion" => 0xA70C19,
+        "Pierce" => 0xBF8819,
+        "Mystic" => 0x216F9C,
+        "Sonic" => 0x9431A5,
+        _ => 0x128AFA,
+    };
+    let stars = "★".repeat(v.rarity as usize);
+    let title = match &v.jp_name {
+        Some(jp) => format!("{} ({jp})", v.name),
+        None => v.name.clone(),
+    };
+    let school_club = if v.club.is_empty() { v.school.clone() } else { format!("{} · {}", v.school, v.club) };
+    let main = CreateEmbed::new()
+        .title(title)
+        .url(&v.url)
+        .description(format!(
+            "**{}** · {} · {stars} · {}\n{} / {} · {} · {}\n{}",
+            v.squad, v.role, v.position, v.bullet_type, v.armor_type, school_club, v.weapon_type, v.terrain
+        ))
+        .colour(colour)
+        .image(&v.portrait)
+        .thumbnail(&v.thumb)
+        .footer(CreateEmbedFooter::new("Skill values shown at max level · SchaleDB"));
+    let mut out = vec![main];
+    for s in &v.skills {
+        let meta = if s.meta.is_empty() { String::new() } else { format!("\n\n*{}*", s.meta) };
+        let mut e = CreateEmbed::new()
+            .title(format!("{}: {}", s.label, s.name))
+            .description(format!("{}{meta}", trunc(&s.desc, 3500)))
+            .colour(colour);
+        if let Some(i) = &s.icon { e = e.thumbnail(i); }
+        out.push(e);
+    }
+    out.truncate(10);
     out
 }

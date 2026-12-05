@@ -1,4 +1,4 @@
-//! Shared autocomplete search used by /servant and /nikke.
+//! Shared autocomplete search used by /servant, /nikke and /student.
 
 pub trait Searchable {
     /// Normalized words (for prefix matching) and the normalized haystack (substring fallback).

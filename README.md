@@ -46,9 +46,10 @@ cp .env.example .env   # then edit it
 | `BLACKMOD_VERSION_REGEX` | no | Regex, **first capture group** = version. Default matches `Version 2.x.x`. Check it against the real page! |
 | `CHECK_INTERVAL_HOURS` | no | Default `3` (decimals OK) |
 | `ATLAS_CHECK` | no | Default `true` |
-| `ENABLE_COMMANDS` | no | Default `true`. Enables `/servant` (keeps a gateway connection open) |
+| `ENABLE_COMMANDS` | no | Default `true`. Enables `/servant`, `/nikke`, `/student` (keeps a gateway connection open) |
 | `NIKKE_CHECK` | no | Default `true` |
 | `NIKKE_API_URL` | no | Default `https://nikke-api.pages.dev` (data source for `/nikke`) |
+| `SCHALEDB_URL` | no | Default `https://schaledb.com` (data source for `/student`) |
 | `RESET_REMINDERS`, `RESET_GAMES`, `FGO_RESET_UTC`, `NIKKE_RESET_UTC`, `RESET_WARN_MINUTES` | no | See *Daily reset reminders* |
 | `PING_ROLE_ID` | no | Role to ping on update |
 | `STATE_PATH` | no | Default `state.json` |
@@ -65,6 +66,12 @@ Text source: official English from the NA server when the servant exists there. 
 Same idea for NIKKE: start typing and autocomplete lists matches and their variants (`anis` → Anis, Anis: Sparkling Summer, Anis: Star; `anis summer` narrows it; Japanese/Korean names work too). The reply has the full illustration, class / burst / rarity / element / corporation / weapon, and Skill 1, Skill 2 and Burst with icons and cooldown. The text is the game's official English, with values at max skill level.
 
 Data comes from the community-run [nikke-api](https://nikke-api.pages.dev), which mirrors BlablaLink's public data (unofficial, free, non-commercial; game content © SHIFT UP / Level Infinite). If it ever goes down, only `/nikke` is affected. Point `NIKKE_API_URL` at a mirror or your own deployment to switch.
+
+## `/student <name>`
+
+Same idea for **Blue Archive**: start typing and autocomplete lists matching students and their variants (`hina` → Hina, Hina (Swimsuit), Hina (Dress); `hina swim` or `shina` narrows it; family names, nicknames and Japanese names work too). The reply has the portrait, squad / role / rarity / position, attack & defense types, school & club, weapon, terrain mood, and EX / Basic / Enhanced / Sub skills (including Bond Gear T2 and Unique Weapon ★★ upgrades) with icons and EX cost, shown at max skill level.
+
+Data and images come from [SchaleDB](https://schaledb.com) (unofficial, free, non-commercial; game content © NEXON Games / Yostar). If it ever goes down, only `/student` is affected. Point `SCHALEDB_URL` at a mirror to switch.
 
 ## Requirements
 

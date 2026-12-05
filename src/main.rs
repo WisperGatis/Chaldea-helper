@@ -1,4 +1,5 @@
 mod atlas;
+mod bluearchive;
 mod commands;
 mod config;
 mod describe;
@@ -36,11 +37,14 @@ async fn main() -> Result<()> {
         tokio::spawn(refresh_servants(http.clone(), servants.clone()));
         let nikkes = Arc::new(RwLock::new(Vec::new()));
         tokio::spawn(refresh_nikkes(http.clone(), cfg.nikke_api.clone(), nikkes.clone()));
+        let students = Arc::new(RwLock::new(Vec::new()));
+        tokio::spawn(refresh_students(http.clone(), cfg.schaledb_url.clone(), students.clone()));
         let handler = commands::Handler {
             http: http.clone(),
             servants,
             nikkes,
             nikke_api: cfg.nikke_api.clone(),
+            students,
         };
         let mut client = serenity::Client::builder(&cfg.token, serenity::all::GatewayIntents::empty())
             .event_handler(handler)
@@ -85,6 +89,23 @@ async fn refresh_nikkes(http: reqwest::Client, base: String, out: Arc<RwLock<Vec
             }
             Err(e) => {
                 warn!("nikke list load failed: {e:#}");
+                Duration::from_secs(600)
+            }
+        };
+        tokio::time::sleep(wait).await;
+    }
+}
+
+async fn refresh_students(http: reqwest::Client, base: String, out: Arc<RwLock<Vec<bluearchive::StudentEntry>>>) {
+    loop {
+        let wait = match bluearchive::fetch_list(&http, &base).await {
+            Ok(l) => {
+                info!("loaded {} blue archive students", l.len());
+                *out.write().unwrap() = l;
+                Duration::from_secs(6 * 3600)
+            }
+            Err(e) => {
+                warn!("blue archive student list load failed: {e:#}");
                 Duration::from_secs(600)
             }
         };
