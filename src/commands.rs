@@ -1,10 +1,14 @@
-//! Slash commands (gateway): /servant, /nikke, /student, /agent, /bd2, /genshin, /hsr, /resonator, /weapon and /tier-list.
+//! Slash commands (gateway): /servant, /nikke, /student, /agent, /bd2, /genshin, /hsr, /resonator, /arknights, /endfield, /azurlane, /nte, /weapon and /tier-list.
+use crate::arknights::{ArknightsEntry, ArknightsView};
 use crate::atlas::{self, Ability, ServantEntry, ServantView};
+use crate::azurlane::{AzurLaneIndex, EquipView, ShipView};
 use crate::bd2::{self, Bd2Entry, Bd2View};
 use crate::bluearchive::{StudentEntry, StudentView};
+use crate::endfield::{EndfieldCharView, EndfieldIndex, EndfieldWeaponView};
 use crate::genshin::{self, GenshinIndex, GenshinView, GenshinWeaponView};
 use crate::hsr::{self, HsrIndex, HsrView, LightConeView};
 use crate::nikke::{self, NikkeEntry, NikkeView};
+use crate::nte::{self, NteIndex, NteView, NteWeaponView};
 use crate::search::search;
 use crate::tierlist;
 use crate::wuwa::{self, WeaponView, WuwaIndex, WuwaView};
@@ -28,6 +32,11 @@ pub struct Handler {
     pub hsr_api: String,
     pub wuwa: Arc<RwLock<WuwaIndex>>,
     pub wuwa_api: String,
+    pub arknights: Arc<RwLock<Vec<ArknightsEntry>>>,
+    pub endfield: Arc<RwLock<EndfieldIndex>>,
+    pub azurlane: Arc<RwLock<AzurLaneIndex>>,
+    pub nte: Arc<RwLock<NteIndex>>,
+    pub nte_api: String,
 }
 
 #[async_trait]
@@ -90,8 +99,36 @@ impl EventHandler for Handler {
                     .required(true)
                     .set_autocomplete(true),
             );
+        let arknights_cmd = CreateCommand::new("arknights")
+            .description("Show an Arknights Operator's stats, talents and M3 skills (English)")
+            .add_option(
+                CreateCommandOption::new(CommandOptionType::String, "name", "Operator name, start typing to search")
+                    .required(true)
+                    .set_autocomplete(true),
+            );
+        let endfield_cmd = CreateCommand::new("endfield")
+            .description("Show an Arknights: Endfield Operator's stats, skills and talents (English)")
+            .add_option(
+                CreateCommandOption::new(CommandOptionType::String, "name", "Operator name, start typing to search")
+                    .required(true)
+                    .set_autocomplete(true),
+            );
+        let azurlane_cmd = CreateCommand::new("azurlane")
+            .description("Show an Azur Lane shipgirl's stats, slots and skills (English, with icons)")
+            .add_option(
+                CreateCommandOption::new(CommandOptionType::String, "name", "Shipgirl name, start typing to search")
+                    .required(true)
+                    .set_autocomplete(true),
+            );
+        let nte_cmd = CreateCommand::new("nte")
+            .description("Show a Neverness to Everness (NTE) character's stats and abilities (English)")
+            .add_option(
+                CreateCommandOption::new(CommandOptionType::String, "name", "Character name, start typing to search")
+                    .required(true)
+                    .set_autocomplete(true),
+            );
         let weapon_cmd = CreateCommand::new("weapon")
-            .description("Show a weapon, Light Cone, or W-Engine's stats and passive")
+            .description("Show a weapon, Light Cone, W-Engine, Arc or equipment's stats and passive")
             .add_option(
                 CreateCommandOption::new(CommandOptionType::SubCommand, "wuwa", "Wuthering Waves weapon (R1 → R5)")
                     .add_sub_option(
@@ -123,6 +160,30 @@ impl EventHandler for Handler {
                             .required(true)
                             .set_autocomplete(true),
                     ),
+            )
+            .add_option(
+                CreateCommandOption::new(CommandOptionType::SubCommand, "endfield", "Arknights: Endfield weapon (Lv.1 → Lv.9)")
+                    .add_sub_option(
+                        CreateCommandOption::new(CommandOptionType::String, "name", "Weapon name, start typing to search")
+                            .required(true)
+                            .set_autocomplete(true),
+                    ),
+            )
+            .add_option(
+                CreateCommandOption::new(CommandOptionType::SubCommand, "azurlane", "Azur Lane equipment / gear")
+                    .add_sub_option(
+                        CreateCommandOption::new(CommandOptionType::String, "name", "Equipment name, start typing to search")
+                            .required(true)
+                            .set_autocomplete(true),
+                    ),
+            )
+            .add_option(
+                CreateCommandOption::new(CommandOptionType::SubCommand, "nte", "Neverness to Everness Arc (Lv.1 → Lv.5)")
+                    .add_sub_option(
+                        CreateCommandOption::new(CommandOptionType::String, "name", "Arc name, start typing to search")
+                            .required(true)
+                            .set_autocomplete(true),
+                    ),
             );
         let tierlist_cmd = CreateCommand::new("tier-list")
             .description("Link and overview of the most reputable tier list for a supported gacha")
@@ -136,11 +197,18 @@ impl EventHandler for Handler {
                     .add_string_choice("Brown Dust 2 (BD2)", "bd2")
                     .add_string_choice("Genshin Impact", "genshin")
                     .add_string_choice("Honkai: Star Rail (HSR)", "hsr")
-                    .add_string_choice("Wuthering Waves (WuWa)", "wuwa"),
+                    .add_string_choice("Wuthering Waves (WuWa)", "wuwa")
+                    .add_string_choice("Arknights", "arknights")
+                    .add_string_choice("Arknights: Endfield", "endfield")
+                    .add_string_choice("Azur Lane", "azurlane")
+                    .add_string_choice("Neverness to Everness (NTE)", "nte"),
             );
         match Command::set_global_commands(
             &ctx.http,
-            vec![cmd, nikke_cmd, student_cmd, agent_cmd, bd2_cmd, genshin_cmd, hsr_cmd, resonator_cmd, weapon_cmd, tierlist_cmd],
+            vec![
+                cmd, nikke_cmd, student_cmd, agent_cmd, bd2_cmd, genshin_cmd, hsr_cmd, resonator_cmd,
+                arknights_cmd, endfield_cmd, azurlane_cmd, nte_cmd, weapon_cmd, tierlist_cmd,
+            ],
         )
         .await
         {
@@ -213,6 +281,41 @@ impl EventHandler for Handler {
                             .map(|c| (format!("{} — ★{} {} {}", c.name, c.rarity, c.element, c.weapon), c.id.clone()))
                             .collect()
                     }
+                    "arknights" => {
+                        let list = self.arknights.read().unwrap();
+                        search(&list, &q, 25)
+                            .into_iter()
+                            .map(|o| {
+                                let label = if o.branch.is_empty() {
+                                    format!("{} — ★{} {}", o.name, o.rarity, o.class)
+                                } else {
+                                    format!("{} — ★{} {} ({})", o.name, o.rarity, o.class, o.branch)
+                                };
+                                (label, o.id.clone())
+                            })
+                            .collect()
+                    }
+                    "endfield" => {
+                        let idx = self.endfield.read().unwrap();
+                        search(&idx.chars, &q, 25)
+                            .into_iter()
+                            .map(|c| (format!("{} — ★{} {} · {} ({})", c.name, c.rarity, c.class, c.element, c.weapon_type), c.id.clone()))
+                            .collect()
+                    }
+                    "azurlane" => {
+                        let idx = self.azurlane.read().unwrap();
+                        search(&idx.ships, &q, 25)
+                            .into_iter()
+                            .map(|s| (format!("{} — {} {} ({})", s.name, s.rarity, s.hull_type, s.faction), s.id.clone()))
+                            .collect()
+                    }
+                    "nte" => {
+                        let idx = self.nte.read().unwrap();
+                        search(&idx.chars, &q, 25)
+                            .into_iter()
+                            .map(|c| (format!("{} — ★{} {}", c.name, c.rarity, c.element), c.id.clone()))
+                            .collect()
+                    }
                     "weapon" => {
                         let sub = ac.data.options.first().map(|o| o.name.as_str()).unwrap_or("");
                         match sub {
@@ -244,6 +347,34 @@ impl EventHandler for Handler {
                                     .map(|w| (format!("{} — {}-Rank {}", w.name, w.rank, w.specialty), w.id.to_string()))
                                     .collect()
                             }
+                            "endfield" => {
+                                let idx = self.endfield.read().unwrap();
+                                search(&idx.weapons, &q, 25)
+                                    .into_iter()
+                                    .map(|w| (format!("{} — ★{} {}", w.name, w.rarity, w.weapon_type), w.id.clone()))
+                                    .collect()
+                            }
+                            "azurlane" => {
+                                let idx = self.azurlane.read().unwrap();
+                                search(&idx.equips, &q, 25)
+                                    .into_iter()
+                                    .map(|e| (format!("{} — {} ({})", e.name, e.rarity, e.category), e.id.clone()))
+                                    .collect()
+                            }
+                            "nte" => {
+                                let idx = self.nte.read().unwrap();
+                                search(&idx.weapons, &q, 25)
+                                    .into_iter()
+                                    .map(|w| {
+                                        let label = if w.sub_stat.is_empty() {
+                                            format!("{} — ★{} Arc", w.name, w.rarity)
+                                        } else {
+                                            format!("{} — ★{} Arc ({})", w.name, w.rarity, w.sub_stat)
+                                        };
+                                        (label, w.id.clone())
+                                    })
+                                    .collect()
+                            }
                             _ => Vec::new(),
                         }
                     }
@@ -263,7 +394,7 @@ impl EventHandler for Handler {
                     warn!("autocomplete failed: {e:#}");
                 }
             }
-            Interaction::Command(cmd) if matches!(cmd.data.name.as_str(), "servant" | "nikke" | "student" | "agent" | "bd2" | "genshin" | "hsr" | "resonator" | "weapon" | "tier-list") => {
+            Interaction::Command(cmd) if matches!(cmd.data.name.as_str(), "servant" | "nikke" | "student" | "agent" | "bd2" | "genshin" | "hsr" | "resonator" | "arknights" | "endfield" | "azurlane" | "nte" | "weapon" | "tier-list") => {
                 let resolved = cmd.data.options();
                 let (subcmd, arg) = match resolved.first() {
                     Some(ResolvedOption { name, value: ResolvedValue::SubCommand(sub_opts), .. }) => {
@@ -298,11 +429,18 @@ impl EventHandler for Handler {
                     "genshin" => self.genshin(&arg).await,
                     "hsr" => self.hsr(&arg).await,
                     "resonator" => self.wuwa(&arg).await,
+                    "arknights" => self.arknights(&arg),
+                    "endfield" => self.endfield(&arg),
+                    "azurlane" => self.azurlane(&arg),
+                    "nte" => self.nte(&arg).await,
                     "weapon" => match subcmd.unwrap_or("") {
                         "wuwa" => self.wuwa_weapon(&arg).await,
                         "genshin" => self.genshin_weapon(&arg).await,
                         "hsr" => self.hsr_lightcone(&arg).await,
                         "zzz" => self.zzz_wengine(&arg).await,
+                        "endfield" => self.endfield_weapon(&arg),
+                        "azurlane" => self.azurlane_equip(&arg),
+                        "nte" => self.nte_weapon(&arg).await,
                         other => Err(format!("Unknown weapon game `{other}`.")),
                     },
                     "tier-list" => match tierlist::embed_for(&arg) {
@@ -325,6 +463,134 @@ impl EventHandler for Handler {
 }
 
 impl Handler {
+    async fn nte(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
+        let (version, id, jp_name) = {
+            let idx = self.nte.read().unwrap();
+            if idx.chars.is_empty() {
+                return Err("Neverness to Everness database is still loading, try again in a moment (╥﹏╥)".into());
+            }
+            let entry = idx
+                .chars
+                .iter()
+                .find(|c| c.id.eq_ignore_ascii_case(arg))
+                .or_else(|| search(&idx.chars, arg, 1).first().copied());
+            let Some(c) = entry else {
+                return Err(format!("No NTE character found for `{arg}` (≧﹏≦)"));
+            };
+            (idx.version.clone(), c.id.clone(), c.jp_name.clone())
+        };
+        match nte::fetch_view(&self.http, &self.nte_api, &version, &id, jp_name).await {
+            Ok(Some(v)) => Ok(nte_embeds(&v)),
+            Ok(None) => Err("Character not found in the NTE database.".into()),
+            Err(e) => {
+                warn!("nte fetch failed: {e:#}");
+                Err("The NTE database didn't answer, try again in a moment (╥﹏╥)".into())
+            }
+        }
+    }
+
+    async fn nte_weapon(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
+        let (version, id, jp_name) = {
+            let idx = self.nte.read().unwrap();
+            if idx.weapons.is_empty() {
+                return Err("Neverness to Everness Arc database is still loading, try again in a moment (╥﹏╥)".into());
+            }
+            let entry = idx
+                .weapons
+                .iter()
+                .find(|w| w.id.eq_ignore_ascii_case(arg))
+                .or_else(|| search(&idx.weapons, arg, 1).first().copied());
+            let Some(w) = entry else {
+                return Err(format!("No NTE Arc found for `{arg}` (≧﹏≦)"));
+            };
+            (idx.version.clone(), w.id.clone(), w.jp_name.clone())
+        };
+        match nte::fetch_weapon_view(&self.http, &self.nte_api, &version, &id, jp_name).await {
+            Ok(Some(v)) => Ok(nte_weapon_embeds(&v)),
+            Ok(None) => Err("Arc not found in the NTE database.".into()),
+            Err(e) => {
+                warn!("nte weapon fetch failed: {e:#}");
+                Err("The NTE database didn't answer, try again in a moment (╥﹏╥)".into())
+            }
+        }
+    }
+    fn azurlane(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
+        let idx = self.azurlane.read().unwrap();
+        if idx.ships.is_empty() {
+            return Err("Azur Lane database is still loading, try again in a moment (╥﹏╥)".into());
+        }
+        let found = idx
+            .ships
+            .iter()
+            .find(|s| s.id.eq_ignore_ascii_case(arg))
+            .or_else(|| search(&idx.ships, arg, 1).first().copied());
+        match found {
+            Some(s) => Ok(azurlane_ship_embeds(&s.view)),
+            None => Err(format!("No Azur Lane shipgirl found for `{arg}` (≧﹏≦)")),
+        }
+    }
+
+    fn azurlane_equip(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
+        let idx = self.azurlane.read().unwrap();
+        if idx.equips.is_empty() {
+            return Err("Azur Lane equipment database is still loading, try again in a moment (╥﹏╥)".into());
+        }
+        let found = idx
+            .equips
+            .iter()
+            .find(|e| e.id.eq_ignore_ascii_case(arg))
+            .or_else(|| search(&idx.equips, arg, 1).first().copied());
+        match found {
+            Some(e) => Ok(azurlane_equip_embeds(&e.view)),
+            None => Err(format!("No Azur Lane equipment found for `{arg}` (≧﹏≦)")),
+        }
+    }
+    fn arknights(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
+        let list = self.arknights.read().unwrap();
+        if list.is_empty() {
+            return Err("Arknights database is still loading, try again in a moment (╥﹏╥)".into());
+        }
+        let found = list
+            .iter()
+            .find(|o| o.id.eq_ignore_ascii_case(arg))
+            .or_else(|| search(&list, arg, 1).first().copied());
+        match found {
+            Some(o) => Ok(arknights_embeds(&o.view)),
+            None => Err(format!("No Arknights operator found for `{arg}` (≧﹏≦)")),
+        }
+    }
+
+    fn endfield(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
+        let idx = self.endfield.read().unwrap();
+        if idx.chars.is_empty() {
+            return Err("Arknights: Endfield database is still loading, try again in a moment (╥﹏╥)".into());
+        }
+        let found = idx
+            .chars
+            .iter()
+            .find(|c| c.id.eq_ignore_ascii_case(arg))
+            .or_else(|| search(&idx.chars, arg, 1).first().copied());
+        match found {
+            Some(c) => Ok(endfield_char_embeds(&c.view)),
+            None => Err(format!("No Arknights: Endfield operator found for `{arg}` (≧﹏≦)")),
+        }
+    }
+
+    fn endfield_weapon(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
+        let idx = self.endfield.read().unwrap();
+        if idx.weapons.is_empty() {
+            return Err("Arknights: Endfield weapon database is still loading, try again in a moment (╥﹏╥)".into());
+        }
+        let found = idx
+            .weapons
+            .iter()
+            .find(|w| w.id.eq_ignore_ascii_case(arg))
+            .or_else(|| search(&idx.weapons, arg, 1).first().copied());
+        match found {
+            Some(w) => Ok(endfield_weapon_embeds(&w.view)),
+            None => Err(format!("No Arknights: Endfield weapon found for `{arg}` (≧﹏≦)")),
+        }
+    }
     async fn wuwa_weapon(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
         let (version, id, jp_name) = {
             let idx = self.wuwa.read().unwrap();
@@ -1148,6 +1414,313 @@ fn zzz_wengine_embeds(v: &WEngineView) -> Vec<CreateEmbed> {
         .description(parts.join("\n"))
         .colour(colour)
         .footer(CreateEmbedFooter::new("Zenless Zone Zero W-Engine · nanoka.cc"));
+    if let Some(i) = &v.icon { main = main.thumbnail(i); }
+    vec![main]
+}
+
+fn arknights_embeds(v: &ArknightsView) -> Vec<CreateEmbed> {
+    let colour = match v.rarity {
+        6 => 0xFF7100,
+        5 => 0xE5B93C,
+        4 => 0xA060D0,
+        3 => 0x5090E0,
+        _ => 0x909098,
+    };
+    let stars = "★".repeat(v.rarity as usize);
+    let class_line = if v.branch.is_empty() {
+        format!("**{stars}** · {} · {}", v.class, v.position)
+    } else {
+        format!("**{stars}** · {} ({}) · {}", v.class, v.branch, v.position)
+    };
+    let mut lines = vec![class_line];
+    if !v.stats.is_empty() {
+        lines.push(v.stats.clone());
+    }
+    if !v.tags.is_empty() {
+        lines.push(format!("Tags: {}", v.tags));
+    }
+    if !v.trait_desc.is_empty() {
+        lines.push(format!("\n**Trait:** {}", trunc(&v.trait_desc, 400)));
+    }
+    let main = CreateEmbed::new()
+        .title(&v.name)
+        .url(&v.url)
+        .description(lines.join("\n"))
+        .colour(colour)
+        .image(&v.portrait)
+        .thumbnail(&v.thumb)
+        .footer(CreateEmbedFooter::new("Skills shown at M3 / max level · ArknightsGamedata"));
+
+    let lens: Vec<usize> = v.skills.iter().map(|s| s.desc.chars().count()).collect();
+    let caps = budget_lengths(&lens, 4800);
+
+    let mut out = vec![main];
+    for (s, cap) in v.skills.iter().zip(caps) {
+        let meta = if s.meta.is_empty() { String::new() } else { format!("\n\n*{}*", s.meta) };
+        let e = CreateEmbed::new()
+            .title(format!("{}: {}", s.label, s.name))
+            .description(format!("{}{meta}", trunc(&s.desc, cap.min(3500))))
+            .colour(colour)
+            .thumbnail(&s.icon);
+        out.push(e);
+    }
+    out.truncate(10);
+    out
+}
+
+fn endfield_char_embeds(v: &EndfieldCharView) -> Vec<CreateEmbed> {
+    let colour = match v.element.to_lowercase().as_str() {
+        "heat" | "fire" => 0xF05A28,
+        "cryo" | "ice" => 0x4CC2F1,
+        "electric" => 0xF4D258,
+        "nature" => 0x4CD964,
+        "physical" => 0xC0C0C8,
+        _ => 0xFF7100,
+    };
+    let stars = "★".repeat(v.rarity as usize);
+    let mut lines = vec![format!("**{stars}** · {} · {} · {}", v.class, v.element, v.weapon_type)];
+    if !v.faction.is_empty() {
+        lines.push(v.faction.clone());
+    }
+    if !v.stats.is_empty() {
+        lines.push(v.stats.clone());
+    }
+    if !v.summary.is_empty() {
+        lines.push(format!("\n*{}*", trunc(&v.summary, 300)));
+    }
+    let mut main = CreateEmbed::new()
+        .title(&v.name)
+        .url(&v.url)
+        .description(lines.join("\n"))
+        .colour(colour)
+        .image(&v.portrait)
+        .footer(CreateEmbedFooter::new("Skills shown at max level · Endfield.gg / DotGG"));
+    if let Some(t) = &v.thumb { main = main.thumbnail(t); }
+
+    let lens: Vec<usize> = v.skills.iter().map(|s| s.desc.chars().count()).collect();
+    let caps = budget_lengths(&lens, 4800);
+
+    let mut out = vec![main];
+    for (s, cap) in v.skills.iter().zip(caps) {
+        let meta = if s.meta.is_empty() { String::new() } else { format!("\n\n*{}*", s.meta) };
+        let e = CreateEmbed::new()
+            .title(format!("{}: {}", s.label, s.name))
+            .description(format!("{}{meta}", trunc(&s.desc, cap.min(3500))))
+            .colour(colour);
+        out.push(e);
+    }
+    out.truncate(10);
+    out
+}
+
+fn endfield_weapon_embeds(v: &EndfieldWeaponView) -> Vec<CreateEmbed> {
+    let colour = match v.rarity {
+        6 => 0xFF7100,
+        5 => 0xE5B93C,
+        4 => 0xA060D0,
+        3 => 0x5090E0,
+        _ => 0x909098,
+    };
+    let stars = "★".repeat(v.rarity as usize);
+    let mut parts = vec![format!("**{stars}** · {}", v.weapon_type)];
+    if !v.stats.is_empty() {
+        parts.push(v.stats.clone());
+    }
+    if !v.skills.is_empty() {
+        let mut sk_lines = Vec::new();
+        for (sname, sdesc) in &v.skills {
+            sk_lines.push(format!("**{sname}**\n{sdesc}"));
+        }
+        parts.push(format!("\n{}", trunc(&sk_lines.join("\n\n"), 3200)));
+    }
+    if !v.lore.is_empty() {
+        parts.push(format!("\n*{}*", trunc(&v.lore, 350)));
+    }
+    let mut main = CreateEmbed::new()
+        .title(&v.name)
+        .url(&v.url)
+        .description(parts.join("\n"))
+        .colour(colour)
+        .footer(CreateEmbedFooter::new("Arknights: Endfield Weapon (Lv.1 → Lv.9) · Endfield.gg"));
+    if let Some(i) = &v.icon { main = main.thumbnail(i); }
+    vec![main]
+}
+
+fn azurlane_rarity_colour(r: &str) -> u32 {
+    match r {
+        "Ultra Rare" | "Decisive" => 0xFF6EC7,
+        "Super Rare" | "Priority" => 0xE5B93C,
+        "Elite" => 0xA060D0,
+        "Rare" => 0x5090E0,
+        _ => 0x909098,
+    }
+}
+
+fn azurlane_ship_embeds(v: &ShipView) -> Vec<CreateEmbed> {
+    let colour = azurlane_rarity_colour(&v.rarity);
+    let title = match &v.jp_name {
+        Some(jp) => format!("{} ({jp})", v.name),
+        None => v.name.clone(),
+    };
+    let head = if v.ship_class.is_empty() {
+        format!("**{}** · {} · {}", v.rarity, v.hull_type, v.faction)
+    } else {
+        format!("**{}** · {} · {} · {}", v.rarity, v.hull_type, v.faction, v.ship_class)
+    };
+    let mut lines = vec![head];
+    if !v.stats.is_empty() {
+        lines.push(v.stats.clone());
+    }
+    if !v.slots.is_empty() {
+        lines.push(format!("Slots: {}", v.slots));
+    }
+    let mut main = CreateEmbed::new()
+        .title(title)
+        .url(&v.url)
+        .description(lines.join("\n"))
+        .colour(colour)
+        .footer(CreateEmbedFooter::new("Azur Lane · AzurAPI / Koumakan Wiki"));
+    if let Some(p) = &v.portrait { main = main.image(p); }
+    if let Some(t) = &v.thumb { main = main.thumbnail(t); }
+
+    let lens: Vec<usize> = v.skills.iter().map(|s| s.desc.chars().count()).collect();
+    let caps = budget_lengths(&lens, 4800);
+
+    let mut out = vec![main];
+    for (s, cap) in v.skills.iter().zip(caps) {
+        let mut e = CreateEmbed::new()
+            .title(&s.name)
+            .description(trunc(&s.desc, cap.min(3500)))
+            .colour(colour);
+        if let Some(i) = &s.icon { e = e.thumbnail(i); }
+        out.push(e);
+    }
+    out.truncate(10);
+    out
+}
+
+fn azurlane_equip_embeds(v: &EquipView) -> Vec<CreateEmbed> {
+    let colour = azurlane_rarity_colour(&v.rarity);
+    let title = match &v.jp_name {
+        Some(jp) => format!("{} ({jp})", v.name),
+        None => v.name.clone(),
+    };
+    let mut head_parts = Vec::new();
+    if !v.stars.is_empty() {
+        head_parts.push(format!("**{}**", v.stars));
+    }
+    if !v.rarity.is_empty() {
+        head_parts.push(format!("**{}**", v.rarity));
+    }
+    if !v.category.is_empty() {
+        head_parts.push(v.category.clone());
+    }
+    if !v.faction.is_empty() {
+        head_parts.push(v.faction.clone());
+    }
+    let mut parts = vec![head_parts.join(" · ")];
+    if !v.stats.is_empty() {
+        parts.push(v.stats.clone());
+    }
+    if !v.notes.is_empty() {
+        parts.push(format!("\n*{}*", trunc(&v.notes, 1000)));
+    }
+    let mut main = CreateEmbed::new()
+        .title(title)
+        .url(&v.url)
+        .description(parts.join("\n"))
+        .colour(colour)
+        .footer(CreateEmbedFooter::new("Azur Lane Equipment (max tier) · AzurAPI / Koumakan Wiki"));
+    if let Some(i) = &v.icon { main = main.thumbnail(i); }
+    vec![main]
+}
+
+fn nte_embeds(v: &NteView) -> Vec<CreateEmbed> {
+    let colour = match v.element.to_lowercase().as_str() {
+        "incantation" => 0xB46BFF,
+        "cosmos" => 0xFF4F9A,
+        "chaos" => 0xF05A28,
+        "psyche" => 0x4CC2F1,
+        "anima" => 0x55FFB5,
+        "lakshana" => 0xF4D258,
+        _ => 0xE5B93C,
+    };
+    let stars = "★".repeat(v.rarity as usize);
+    let title = match &v.jp_name {
+        Some(jp) => format!("{} ({jp})", v.name),
+        None => v.name.clone(),
+    };
+    let mut lines = vec![format!("**{stars}** · {}", v.element)];
+    let sub: Vec<&str> = [v.faction.as_str(), v.ability_name.as_str(), v.tags.as_str()]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect();
+    if !sub.is_empty() {
+        lines.push(sub.join(" · "));
+    }
+    if !v.stats.is_empty() {
+        lines.push(v.stats.clone());
+    }
+    if !v.summary.is_empty() {
+        lines.push(format!("\n*{}*", trunc(&v.summary, 300)));
+    }
+    let mut main = CreateEmbed::new()
+        .title(title)
+        .url(&v.url)
+        .description(lines.join("\n"))
+        .colour(colour)
+        .footer(CreateEmbedFooter::new("Neverness to Everness (NTE) · nanoka.cc"));
+    if let Some(p) = &v.portrait { main = main.image(p); }
+    if let Some(t) = &v.thumb { main = main.thumbnail(t); }
+
+    let lens: Vec<usize> = v.skills.iter().map(|s| s.desc.chars().count()).collect();
+    let caps = budget_lengths(&lens, 4800);
+
+    let mut out = vec![main];
+    for (s, cap) in v.skills.iter().zip(caps) {
+        let e = CreateEmbed::new()
+            .title(format!("{}: {}", s.label, s.name))
+            .description(trunc(&s.desc, cap.min(3500)))
+            .colour(colour);
+        out.push(e);
+    }
+    out.truncate(10);
+    out
+}
+
+fn nte_weapon_embeds(v: &NteWeaponView) -> Vec<CreateEmbed> {
+    let colour = rarity_colour(v.rarity);
+    let stars = "★".repeat(v.rarity as usize);
+    let title = match &v.jp_name {
+        Some(jp) => format!("{} ({jp})", v.name),
+        None => v.name.clone(),
+    };
+    let head = if v.weapon_type.is_empty() {
+        format!("**{stars}** · Arc")
+    } else {
+        format!("**{stars}** · {} Arc", v.weapon_type)
+    };
+    let mut parts = vec![head];
+    if !v.stats.is_empty() {
+        parts.push(v.stats.clone());
+    }
+    if !v.effect_desc.is_empty() {
+        let heading = if v.effect_name.is_empty() {
+            "**Arc Effect (Lv.1 → Lv.5)**".to_string()
+        } else {
+            format!("**{}** *(Lv.1 → Lv.5)*", v.effect_name)
+        };
+        parts.push(format!("\n{heading}\n{}", trunc(&v.effect_desc, 3000)));
+    }
+    if !v.lore.is_empty() {
+        parts.push(format!("\n*{}*", trunc(&v.lore, 350)));
+    }
+    let mut main = CreateEmbed::new()
+        .title(title)
+        .url(&v.url)
+        .description(parts.join("\n"))
+        .colour(colour)
+        .footer(CreateEmbedFooter::new("Neverness to Everness Arc · nanoka.cc"));
     if let Some(i) = &v.icon { main = main.thumbnail(i); }
     vec![main]
 }

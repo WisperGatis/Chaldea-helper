@@ -1,13 +1,17 @@
+mod arknights;
 mod atlas;
+mod azurlane;
 mod bd2;
 mod bluearchive;
 mod commands;
 mod config;
 mod describe;
+mod endfield;
 mod genshin;
 mod hsr;
 mod nikke;
 mod notify;
+mod nte;
 mod reset;
 mod search;
 mod sources;
@@ -55,6 +59,14 @@ async fn main() -> Result<()> {
         tokio::spawn(refresh_hsr(http.clone(), cfg.hsr_api.clone(), hsr.clone()));
         let wuwa = Arc::new(RwLock::new(wuwa::WuwaIndex::default()));
         tokio::spawn(refresh_wuwa(http.clone(), cfg.wuwa_api.clone(), wuwa.clone()));
+        let arknights = Arc::new(RwLock::new(Vec::new()));
+        tokio::spawn(refresh_arknights(http.clone(), cfg.arknights_api.clone(), cfg.arknights_img.clone(), arknights.clone()));
+        let endfield = Arc::new(RwLock::new(endfield::EndfieldIndex::default()));
+        tokio::spawn(refresh_endfield(http.clone(), cfg.endfield_api.clone(), endfield.clone()));
+        let azurlane = Arc::new(RwLock::new(azurlane::AzurLaneIndex::default()));
+        tokio::spawn(refresh_azurlane(http.clone(), cfg.azurlane_api.clone(), azurlane.clone()));
+        let nte = Arc::new(RwLock::new(nte::NteIndex::default()));
+        tokio::spawn(refresh_nte(http.clone(), cfg.nte_api.clone(), nte.clone()));
         let handler = commands::Handler {
             http: http.clone(),
             servants,
@@ -70,6 +82,11 @@ async fn main() -> Result<()> {
             hsr_api: cfg.hsr_api.clone(),
             wuwa,
             wuwa_api: cfg.wuwa_api.clone(),
+            arknights,
+            endfield,
+            azurlane,
+            nte,
+            nte_api: cfg.nte_api.clone(),
         };
         let mut client = serenity::Client::builder(&cfg.token, serenity::all::GatewayIntents::empty())
             .event_handler(handler)
@@ -216,6 +233,79 @@ async fn refresh_wuwa(http: reqwest::Client, base: String, out: Arc<RwLock<wuwa:
             }
             Err(e) => {
                 warn!("wuwa list load failed: {e:#}");
+                Duration::from_secs(600)
+            }
+        };
+        tokio::time::sleep(wait).await;
+    }
+}
+
+async fn refresh_arknights(
+    http: reqwest::Client,
+    data_base: String,
+    img_base: String,
+    out: Arc<RwLock<Vec<arknights::ArknightsEntry>>>,
+) {
+    loop {
+        let wait = match arknights::fetch_list(&http, &data_base, &img_base).await {
+            Ok(l) => {
+                info!("loaded {} arknights operators", l.len());
+                *out.write().unwrap() = l;
+                Duration::from_secs(12 * 3600)
+            }
+            Err(e) => {
+                warn!("arknights list load failed: {e:#}");
+                Duration::from_secs(600)
+            }
+        };
+        tokio::time::sleep(wait).await;
+    }
+}
+
+async fn refresh_endfield(http: reqwest::Client, base: String, out: Arc<RwLock<endfield::EndfieldIndex>>) {
+    loop {
+        let wait = match endfield::fetch_index(&http, &base).await {
+            Ok(idx) => {
+                info!("loaded {} endfield operators and {} weapons", idx.chars.len(), idx.weapons.len());
+                *out.write().unwrap() = idx;
+                Duration::from_secs(6 * 3600)
+            }
+            Err(e) => {
+                warn!("endfield list load failed: {e:#}");
+                Duration::from_secs(600)
+            }
+        };
+        tokio::time::sleep(wait).await;
+    }
+}
+
+async fn refresh_azurlane(http: reqwest::Client, base: String, out: Arc<RwLock<azurlane::AzurLaneIndex>>) {
+    loop {
+        let wait = match azurlane::fetch_index(&http, &base).await {
+            Ok(idx) => {
+                info!("loaded {} azur lane ships and {} equipments", idx.ships.len(), idx.equips.len());
+                *out.write().unwrap() = idx;
+                Duration::from_secs(12 * 3600)
+            }
+            Err(e) => {
+                warn!("azur lane list load failed: {e:#}");
+                Duration::from_secs(600)
+            }
+        };
+        tokio::time::sleep(wait).await;
+    }
+}
+
+async fn refresh_nte(http: reqwest::Client, base: String, out: Arc<RwLock<nte::NteIndex>>) {
+    loop {
+        let wait = match nte::fetch_index(&http, &base).await {
+            Ok(idx) => {
+                info!("loaded {} nte characters and {} arcs (v{})", idx.chars.len(), idx.weapons.len(), idx.version);
+                *out.write().unwrap() = idx;
+                Duration::from_secs(6 * 3600)
+            }
+            Err(e) => {
+                warn!("nte list load failed: {e:#}");
                 Duration::from_secs(600)
             }
         };

@@ -102,6 +102,50 @@ const LISTS: &[TierListInfo] = &[
         table: "```\nEndgame Mode      | Roles Rated\n------------------+------------------------------------\nTower of Adversity| Main DPS, Hybrid/Sub-DPS, Support\nWhimpering Wastes | Multi-wave AoE & quickswap teams\nTier Scale        | T0 (Apex) → T0.5 → T1 → T2 → T3\n```",
         extra_links: "• [Prydwen WuWa Tier List](https://www.prydwen.gg/wuthering-waves/tier-list)\n• [nanoka.cc WuWa Database](https://ww.nanoka.cc/)",
     },
+    TierListInfo {
+        key: "arknights",
+        title: "Arknights — Operator Tier List & Guides",
+        url: "https://game8.co/games/Arknights/archives/269719",
+        source: "Game8 / Arknights Wiki / PRTS",
+        colour: 0x35B5FF,
+        image: "https://arknights.wiki.gg/images/thumb/Arknights_logo.png/800px-Arknights_logo.png",
+        summary: "Community **Arknights** operator rankings and mastery/module references across General Content, Integrated Strategies (IS) and Contingency Contract (CC).",
+        table: "```\nMode                    | What Matters Most\n------------------------+-------------------------------------\nGeneral / Story / Event | Laneholders, burst DPS, flagbearers\nIntegrated Strategies   | Low-hope carries & versatile E1/E2\nContingency Contract    | High-risk CC, debuffs & burst cycles\n```",
+        extra_links: "• [Game8 Arknights Tier List](https://game8.co/games/Arknights/archives/269719)\n• [Arknights Wiki (wiki.gg)](https://arknights.wiki.gg/wiki/Operator/6-star)\n• [PRTS Wiki (CN)](https://prts.wiki/)",
+    },
+    TierListInfo {
+        key: "endfield",
+        title: "Arknights: Endfield — Tier List (Prydwen)",
+        url: "https://www.prydwen.gg/arknights-endfield/tier-list",
+        source: "Prydwen.gg & Endfield.gg",
+        colour: 0xFF7100,
+        image: "https://cdn.prydwen.gg/images/socials/social_endfield.jpg",
+        summary: "The reference **Arknights: Endfield** tier list by [Prydwen](https://www.prydwen.gg/arknights-endfield/tier-list), rating Damage, Enabler and Buffer roles.",
+        table: "```\nEndgame Mode     | Roles Rated\n-----------------+-------------------------------------\nEchoes of War    | Damage, Enabler, Buffer\nUmbral Monument  | Full team synergies & hypercarries\nTier Scale       | T0 (Apex) → T0.5 → T1 → T1.5 → T2\n```",
+        extra_links: "• [Prydwen Endfield Tier List](https://www.prydwen.gg/arknights-endfield/tier-list)\n• [Prydwen Team Tier List](https://www.prydwen.gg/arknights-endfield/team-tier-list)\n• [Endfield.gg Tier List (DotGG)](https://endfield.gg/tier-list/)",
+    },
+    TierListInfo {
+        key: "azurlane",
+        title: "Azur Lane — EN Community Tier List (ECTL)",
+        url: "https://slaimuda.github.io/ectl/",
+        source: "EN Community Tier List (ECTL)",
+        colour: 0x2B90FF,
+        image: "https://raw.githubusercontent.com/AzurAPI/azurapi-js-setup/master/images/skins/068/Default/image.nobg.png",
+        summary: "The gold-standard **Azur Lane** tier list maintained by the [EN Community Tier List](https://slaimuda.github.io/ectl/) team, with recommended gear loadouts for every ship.",
+        table: "```\nTier     | Fleet Roles Rated\n---------+----------------------------------------------\nTEX      | Meta-defining UR / DR carries & buffers\nT0–T1    | Endgame Ch.14–15 & Operation Siren staples\nT2–T4    | Solid / niche ships & faction fleet fillers\n```",
+        extra_links: "• [EN Community Tier List (ECTL)](https://slaimuda.github.io/ectl/)\n• [Samheart's Equipment & Fleet Guide](https://samheart564.github.io/ECGC/equipment)\n• [Azur Lane Wiki (Koumakan)](https://azurlane.koumakan.jp/wiki/Azur_Lane_Wiki)",
+    },
+    TierListInfo {
+        key: "nte",
+        title: "Neverness to Everness (NTE) — Tier List (Prydwen)",
+        url: "https://www.prydwen.gg/neverness-to-everness/tier-list",
+        source: "Prydwen.gg",
+        colour: 0xFF4F9A,
+        image: "https://cdn.prydwen.gg/images/socials/social_nte.jpg",
+        summary: "The reference **Neverness to Everness (NTE)** tier list by [Prydwen](https://www.prydwen.gg/neverness-to-everness/tier-list), split by Damage, Hybrid and Support roles.",
+        table: "```\nTier     | Roles Rated\n---------+----------------------------------------------\nT0–T0.5  | Apex (Damage, Hybrid, Support at A0)\nT1–T1.5  | Strong endgame performers & niche cores\nT2–T3    | Situational / high-awakening picks\n```",
+        extra_links: "• [Prydwen NTE Tier List](https://www.prydwen.gg/neverness-to-everness/tier-list)\n• [Prydwen NTE Team Tier List](https://www.prydwen.gg/neverness-to-everness/team-tier-list)\n• [nanoka.cc NTE Database](https://nte.nanoka.cc/)",
+    },
 ];
 
 pub fn embed_for(game: &str) -> Option<CreateEmbed> {
@@ -122,8 +166,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn all_eight_games_have_tier_lists() {
-        for g in ["fgo", "nikke", "bluearchive", "zzz", "bd2", "genshin", "hsr", "wuwa"] {
+    fn all_twelve_games_have_tier_lists() {
+        for g in ["fgo", "nikke", "bluearchive", "zzz", "bd2", "genshin", "hsr", "wuwa", "arknights", "endfield", "azurlane", "nte"] {
             assert!(embed_for(g).is_some(), "missing tier list for {g}");
         }
     }
