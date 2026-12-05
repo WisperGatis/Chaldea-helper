@@ -4,6 +4,8 @@ mod bluearchive;
 mod commands;
 mod config;
 mod describe;
+mod genshin;
+mod hsr;
 mod nikke;
 mod notify;
 mod reset;
@@ -45,6 +47,10 @@ async fn main() -> Result<()> {
         tokio::spawn(refresh_agents(http.clone(), cfg.zzz_api.clone(), zzz.clone()));
         let bd2 = Arc::new(RwLock::new(Vec::new()));
         tokio::spawn(refresh_bd2(http.clone(), cfg.bd2_api.clone(), bd2.clone()));
+        let genshin = Arc::new(RwLock::new(genshin::GenshinIndex::default()));
+        tokio::spawn(refresh_genshin(http.clone(), cfg.genshin_api.clone(), genshin.clone()));
+        let hsr = Arc::new(RwLock::new(hsr::HsrIndex::default()));
+        tokio::spawn(refresh_hsr(http.clone(), cfg.hsr_api.clone(), hsr.clone()));
         let handler = commands::Handler {
             http: http.clone(),
             servants,
@@ -54,6 +60,10 @@ async fn main() -> Result<()> {
             zzz,
             zzz_api: cfg.zzz_api.clone(),
             bd2,
+            genshin,
+            genshin_api: cfg.genshin_api.clone(),
+            hsr,
+            hsr_api: cfg.hsr_api.clone(),
         };
         let mut client = serenity::Client::builder(&cfg.token, serenity::all::GatewayIntents::empty())
             .event_handler(handler)
@@ -149,6 +159,40 @@ async fn refresh_bd2(http: reqwest::Client, base: String, out: Arc<RwLock<Vec<bd
             }
             Err(e) => {
                 warn!("brown dust 2 list load failed: {e:#}");
+                Duration::from_secs(600)
+            }
+        };
+        tokio::time::sleep(wait).await;
+    }
+}
+
+async fn refresh_genshin(http: reqwest::Client, base: String, out: Arc<RwLock<genshin::GenshinIndex>>) {
+    loop {
+        let wait = match genshin::fetch_index(&http, &base).await {
+            Ok(idx) => {
+                info!("loaded {} genshin characters (v{})", idx.chars.len(), idx.version);
+                *out.write().unwrap() = idx;
+                Duration::from_secs(6 * 3600)
+            }
+            Err(e) => {
+                warn!("genshin list load failed: {e:#}");
+                Duration::from_secs(600)
+            }
+        };
+        tokio::time::sleep(wait).await;
+    }
+}
+
+async fn refresh_hsr(http: reqwest::Client, base: String, out: Arc<RwLock<hsr::HsrIndex>>) {
+    loop {
+        let wait = match hsr::fetch_index(&http, &base).await {
+            Ok(idx) => {
+                info!("loaded {} hsr characters (v{})", idx.chars.len(), idx.version);
+                *out.write().unwrap() = idx;
+                Duration::from_secs(6 * 3600)
+            }
+            Err(e) => {
+                warn!("hsr list load failed: {e:#}");
                 Duration::from_secs(600)
             }
         };
