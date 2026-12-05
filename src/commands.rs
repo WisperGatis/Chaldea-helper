@@ -1,8 +1,9 @@
-//! Slash commands (gateway): /servant, /nikke and /student with autocomplete.
+//! Slash commands (gateway): /servant, /nikke, /student and /agent with autocomplete.
 use crate::atlas::{self, Ability, ServantEntry, ServantView};
 use crate::bluearchive::{StudentEntry, StudentView};
 use crate::nikke::{self, NikkeEntry, NikkeView};
 use crate::search::search;
+use crate::zzz::{self, AgentView, ZzzIndex};
 use serenity::all::*;
 use std::sync::{Arc, RwLock};
 use tracing::{info, warn};
@@ -13,6 +14,8 @@ pub struct Handler {
     pub nikkes: Arc<RwLock<Vec<NikkeEntry>>>,
     pub nikke_api: String,
     pub students: Arc<RwLock<Vec<StudentEntry>>>,
+    pub zzz: Arc<RwLock<ZzzIndex>>,
+    pub zzz_api: String,
 }
 
 #[async_trait]
@@ -40,8 +43,19 @@ impl EventHandler for Handler {
                     .required(true)
                     .set_autocomplete(true),
             );
-        if let Err(e) = Command::set_global_commands(&ctx.http, vec![cmd, nikke_cmd, student_cmd]).await {
-            warn!("could not register commands: {e:#}");
+        let agent_cmd = CreateCommand::new("agent")
+            .description("Show a Zenless Zone Zero agent's skills (English, with icons)")
+            .add_option(
+                CreateCommandOption::new(CommandOptionType::String, "name", "Agent name, start typing to search")
+                    .required(true)
+                    .set_autocomplete(true),
+            );
+        match Command::set_global_commands(&ctx.http, vec![cmd, nikke_cmd, student_cmd, agent_cmd]).await {
+            Ok(cmds) => {
+                let names: Vec<&str> = cmds.iter().map(|c| c.name.as_str()).collect();
+                info!("registered {} global commands: {}", names.len(), names.join(", "));
+            }
+            Err(e) => warn!("could not register commands: {e:#}"),
         }
     }
 
@@ -64,6 +78,13 @@ impl EventHandler for Handler {
                             .map(|s| (format!("{} — ★{} {} · {} ({})", s.name, s.rarity, s.role, s.bullet_type, s.school), s.id.to_string()))
                             .collect()
                     }
+                    "agent" => {
+                        let idx = self.zzz.read().unwrap();
+                        search(&idx.agents, &q, 25)
+                            .into_iter()
+                            .map(|a| (format!("{} — {}-Rank {} ({})", a.name, a.rank, a.specialty, a.element), a.id.to_string()))
+                            .collect()
+                    }
                     _ => {
                         let list = self.servants.read().unwrap();
                         search(&list, &q, 25)
@@ -80,7 +101,7 @@ impl EventHandler for Handler {
                     warn!("autocomplete failed: {e:#}");
                 }
             }
-            Interaction::Command(cmd) if matches!(cmd.data.name.as_str(), "servant" | "nikke" | "student") => {
+            Interaction::Command(cmd) if matches!(cmd.data.name.as_str(), "servant" | "nikke" | "student" | "agent") => {
                 let arg = cmd.data.options().iter().find_map(|o| match o.value {
                     ResolvedValue::String(s) => Some(s.to_string()),
                     _ => None,
@@ -91,6 +112,7 @@ impl EventHandler for Handler {
                 let res = match cmd.data.name.as_str() {
                     "nikke" => self.nikke(&arg).await,
                     "student" => self.student(&arg),
+                    "agent" => self.agent(&arg).await,
                     _ => self.servant(&arg).await,
                 };
                 let edit = match res {
@@ -107,6 +129,31 @@ impl EventHandler for Handler {
 }
 
 impl Handler {
+    async fn agent(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
+        let (version, id, jp_name, nouns) = {
+            let idx = self.zzz.read().unwrap();
+            if idx.agents.is_empty() {
+                return Err("Zenless Zone Zero database is still loading, try again in a moment (╥﹏╥)".into());
+            }
+            let entry = match arg.parse::<u64>() {
+                Ok(id) => idx.agents.iter().find(|a| a.id == id),
+                Err(_) => search(&idx.agents, arg, 1).first().copied(),
+            };
+            let Some(a) = entry else {
+                return Err(format!("No ZZZ agent found for `{arg}` (≧﹏≦)"));
+            };
+            (idx.version.clone(), a.id, a.jp_name.clone(), idx.nouns.clone())
+        };
+        match zzz::fetch_view(&self.http, &self.zzz_api, &version, id, jp_name, &nouns).await {
+            Ok(Some(v)) => Ok(agent_embeds(&v)),
+            Ok(None) => Err("Agent not found in the Zenless Zone Zero database.".into()),
+            Err(e) => {
+                warn!("zzz agent fetch failed: {e:#}");
+                Err("The Zenless Zone Zero database didn't answer, try again in a moment (╥﹏╥)".into())
+            }
+        }
+    }
+
     fn student(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
         let list = self.students.read().unwrap();
         if list.is_empty() {
@@ -207,6 +254,36 @@ fn trunc(s: &str, n: usize) -> String {
     if s.chars().count() <= n { s.to_string() } else { s.chars().take(n).collect::<String>() + "…" }
 }
 
+/// Fair water-filling character budget across skill embeds so the whole reply stays under
+/// Discord's 6,000-char total embed limit without truncating short skills unnecessarily.
+fn budget_lengths(lens: &[usize], total: usize) -> Vec<usize> {
+    let mut caps = vec![0usize; lens.len()];
+    let mut remaining = total;
+    let mut active: Vec<usize> = (0..lens.len()).collect();
+    while !active.is_empty() {
+        let share = remaining / active.len();
+        let mut next = Vec::new();
+        let mut shrunk = false;
+        for i in active {
+            if lens[i] <= share {
+                caps[i] = lens[i];
+                remaining -= lens[i];
+                shrunk = true;
+            } else {
+                next.push(i);
+            }
+        }
+        if !shrunk {
+            for i in next {
+                caps[i] = share;
+            }
+            break;
+        }
+        active = next;
+    }
+    caps
+}
+
 fn nikke_embeds(v: &NikkeView) -> Vec<CreateEmbed> {
     let colour = match v.rarity.as_str() { "SSR" => 0xE5B93C, "SR" => 0xA060D0, _ => 0x5090E0 };
     let mut main = CreateEmbed::new()
@@ -269,4 +346,70 @@ fn student_embeds(v: &StudentView) -> Vec<CreateEmbed> {
     }
     out.truncate(10);
     out
+}
+
+fn agent_embeds(v: &AgentView) -> Vec<CreateEmbed> {
+    let colour = match v.element_id {
+        200 => 0xF0D12B, // Physical
+        201 => 0xFF5521, // Fire
+        202 => 0x98EFF0, // Ice / Frost
+        203 => 0x2EB6FF, // Electric
+        204 => 0x4CD964, // Wind
+        205 => 0xFE437E, // Ether
+        300 => 0xF5E6A3, // Lumiflux
+        _ => 0xE5B93C,
+    };
+    let title = match &v.jp_name {
+        Some(jp) => format!("{} ({jp})", v.name),
+        None => v.name.clone(),
+    };
+    let line1 = if v.hit_type.is_empty() {
+        format!("**{}-Rank** · {} · {}", v.rank, v.specialty, v.element)
+    } else {
+        format!("**{}-Rank** · {} · {} · {}", v.rank, v.specialty, v.element, v.hit_type)
+    };
+    let desc = if v.faction.is_empty() { line1 } else { format!("{line1}\n{}", v.faction) };
+    let footer = if v.has_potential {
+        "Core Skill at max level (F) · Awakened Potential · nanoka.cc"
+    } else {
+        "Core Skill at max level (F) · nanoka.cc"
+    };
+    let mut main = CreateEmbed::new()
+        .title(title)
+        .url(&v.url)
+        .description(desc)
+        .colour(colour)
+        .footer(CreateEmbedFooter::new(footer));
+    if let Some(p) = &v.portrait { main = main.image(p); }
+    if let Some(t) = &v.thumb { main = main.thumbnail(t); }
+
+    let lens: Vec<usize> = v.skills.iter().map(|s| s.desc.chars().count()).collect();
+    let caps = budget_lengths(&lens, 5000);
+
+    let mut out = vec![main];
+    for (s, cap) in v.skills.iter().zip(caps) {
+        let e = CreateEmbed::new()
+            .title(&s.label)
+            .description(trunc(&s.desc, cap.min(3500)))
+            .colour(colour)
+            .thumbnail(&s.icon);
+        out.push(e);
+    }
+    out.truncate(10);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn budget_lengths_preserves_short_and_caps_total() {
+        assert_eq!(budget_lengths(&[100, 200, 300], 5000), vec![100, 200, 300]);
+        let caps = budget_lengths(&[2930, 76, 291, 2554, 958, 2172], 5000);
+        assert_eq!(caps[1], 76);
+        assert_eq!(caps[2], 291);
+        assert_eq!(caps[4], 958);
+        assert!(caps.iter().sum::<usize>() <= 5000);
+    }
 }

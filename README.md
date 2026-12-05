@@ -46,10 +46,11 @@ cp .env.example .env   # then edit it
 | `BLACKMOD_VERSION_REGEX` | no | Regex, **first capture group** = version. Default matches `Version 2.x.x`. Check it against the real page! |
 | `CHECK_INTERVAL_HOURS` | no | Default `3` (decimals OK) |
 | `ATLAS_CHECK` | no | Default `true` |
-| `ENABLE_COMMANDS` | no | Default `true`. Enables `/servant`, `/nikke`, `/student` (keeps a gateway connection open) |
+| `ENABLE_COMMANDS` | no | Default `true`. Enables `/servant`, `/nikke`, `/student`, `/agent` (keeps a gateway connection open) |
 | `NIKKE_CHECK` | no | Default `true` |
 | `NIKKE_API_URL` | no | Default `https://nikke-api.pages.dev` (data source for `/nikke`) |
 | `SCHALEDB_URL` | no | Default `https://schaledb.com` (data source for `/student`) |
+| `ZZZ_API_URL` | no | Default `https://static.nanoka.cc` (data source for `/agent`) |
 | `RESET_REMINDERS`, `RESET_GAMES`, `FGO_RESET_UTC`, `NIKKE_RESET_UTC`, `RESET_WARN_MINUTES` | no | See *Daily reset reminders* |
 | `PING_ROLE_ID` | no | Role to ping on update |
 | `STATE_PATH` | no | Default `state.json` |
@@ -72,6 +73,12 @@ Data comes from the community-run [nikke-api](https://nikke-api.pages.dev), whic
 Same idea for **Blue Archive**: start typing and autocomplete lists matching students and their variants (`hina` → Hina, Hina (Swimsuit), Hina (Dress); `hina swim` or `shina` narrows it; family names, nicknames and Japanese names work too). The reply has the portrait, squad / role / rarity / position, attack & defense types, school & club, weapon, terrain mood, and EX / Basic / Enhanced / Sub skills (including Bond Gear T2 and Unique Weapon ★★ upgrades) with icons and EX cost, shown at max skill level.
 
 Data and images come from [SchaleDB](https://schaledb.com) (unofficial, free, non-commercial; game content © NEXON Games / Yostar). If it ever goes down, only `/student` is affected. Point `SCHALEDB_URL` at a mirror to switch.
+
+## `/agent <name>`
+
+Same idea for **Zenless Zone Zero**: start typing and autocomplete lists matching agents and their variants (`anby` → Anby, Soldier 0 - Anby; `miyabi`, `星見`, specialties and elements work too). The reply has the portrait, rank / specialty / attribute / attack type / faction, and Core Skill (max level F, including Awakened Potential when available), Basic Attack, Dodge, Special Attack, Chain Attack & Ultimate, and Assist with their icons.
+
+Data and images come from [nanoka.cc](https://zzz.nanoka.cc) (unofficial, free, non-commercial; game content © HoYoverse / COGNOSPHERE). If it ever goes down, only `/agent` is affected. Point `ZZZ_API_URL` at a mirror to switch.
 
 ## Requirements
 

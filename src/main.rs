@@ -9,6 +9,7 @@ mod reset;
 mod search;
 mod sources;
 mod state;
+mod zzz;
 
 use anyhow::Result;
 use config::Config;
@@ -39,12 +40,16 @@ async fn main() -> Result<()> {
         tokio::spawn(refresh_nikkes(http.clone(), cfg.nikke_api.clone(), nikkes.clone()));
         let students = Arc::new(RwLock::new(Vec::new()));
         tokio::spawn(refresh_students(http.clone(), cfg.schaledb_url.clone(), students.clone()));
+        let zzz = Arc::new(RwLock::new(zzz::ZzzIndex::default()));
+        tokio::spawn(refresh_agents(http.clone(), cfg.zzz_api.clone(), zzz.clone()));
         let handler = commands::Handler {
             http: http.clone(),
             servants,
             nikkes,
             nikke_api: cfg.nikke_api.clone(),
             students,
+            zzz,
+            zzz_api: cfg.zzz_api.clone(),
         };
         let mut client = serenity::Client::builder(&cfg.token, serenity::all::GatewayIntents::empty())
             .event_handler(handler)
@@ -106,6 +111,23 @@ async fn refresh_students(http: reqwest::Client, base: String, out: Arc<RwLock<V
             }
             Err(e) => {
                 warn!("blue archive student list load failed: {e:#}");
+                Duration::from_secs(600)
+            }
+        };
+        tokio::time::sleep(wait).await;
+    }
+}
+
+async fn refresh_agents(http: reqwest::Client, base: String, out: Arc<RwLock<zzz::ZzzIndex>>) {
+    loop {
+        let wait = match zzz::fetch_index(&http, &base).await {
+            Ok(idx) => {
+                info!("loaded {} zzz agents (v{})", idx.agents.len(), idx.version);
+                *out.write().unwrap() = idx;
+                Duration::from_secs(6 * 3600)
+            }
+            Err(e) => {
+                warn!("zzz agent list load failed: {e:#}");
                 Duration::from_secs(600)
             }
         };
