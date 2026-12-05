@@ -19,6 +19,7 @@ fn hhmm(name: &str, default: &str) -> Result<u64> {
 
 pub struct Config {
     pub nikke_check: bool,
+    pub nikke_api: String,
     pub nikke_bundle_id: String,
     pub nikke_country: String,
     pub reset_games: Vec<ResetGame>,
@@ -105,6 +106,7 @@ impl Config {
             atlas_check,
             state_path: var("STATE_PATH").unwrap_or_else(|| "state.json".into()).into(),
             nikke_check,
+            nikke_api: var("NIKKE_API_URL").unwrap_or_else(|| "https://nikke-api.pages.dev".into()).trim_end_matches('/').to_string(),
             nikke_bundle_id: var("NIKKE_BUNDLE_ID").unwrap_or_else(|| "com.proximabeta.nikke".into()),
             nikke_country: var("NIKKE_STORE_COUNTRY").unwrap_or_else(|| "us".into()),
             reset_games,

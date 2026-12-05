@@ -48,6 +48,7 @@ cp .env.example .env   # then edit it
 | `ATLAS_CHECK` | no | Default `true` |
 | `ENABLE_COMMANDS` | no | Default `true`. Enables `/servant` (keeps a gateway connection open) |
 | `NIKKE_CHECK` | no | Default `true` |
+| `NIKKE_API_URL` | no | Default `https://nikke-api.pages.dev` (data source for `/nikke`) |
 | `RESET_REMINDERS`, `RESET_GAMES`, `FGO_RESET_UTC`, `NIKKE_RESET_UTC`, `RESET_WARN_MINUTES` | no | See *Daily reset reminders* |
 | `PING_ROLE_ID` | no | Role to ping on update |
 | `STATE_PATH` | no | Default `state.json` |
@@ -58,6 +59,12 @@ cp .env.example .env   # then edit it
 Type `/servant` and start typing: autocomplete lists matching servants and all their variants (`ibu` → both Ibuki-Douji, `ibuki saber` narrows it; the Japanese name works too). The reply has the portrait, each skill and the NP, with their icons, cooldowns, NP card and rank. Works in servers and in DMs with the bot.
 
 Text source: official English from the NA server when the servant exists there. For JP-only servants the English is **generated for free from the game's structured effect data** (buff names, targets, turns, values for Lv1 → max). No paid APIs involved. Wording is approximate. Data and images come from [Atlas Academy](https://atlasacademy.io).
+
+## `/nikke <name>`
+
+Same idea for NIKKE: start typing and autocomplete lists matches and their variants (`anis` → Anis, Anis: Sparkling Summer, Anis: Star; `anis summer` narrows it; Japanese/Korean names work too). The reply has the full illustration, class / burst / rarity / element / corporation / weapon, and Skill 1, Skill 2 and Burst with icons and cooldown. The text is the game's official English, with values at max skill level.
+
+Data comes from the community-run [nikke-api](https://nikke-api.pages.dev), which mirrors BlablaLink's public data (unofficial, free, non-commercial; game content © SHIFT UP / Level Infinite). If it ever goes down, only `/nikke` is affected. Point `NIKKE_API_URL` at a mirror or your own deployment to switch.
 
 ## Requirements
 
