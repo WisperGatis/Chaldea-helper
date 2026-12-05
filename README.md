@@ -46,9 +46,15 @@ cp .env.example .env   # then edit it
 | `BLACKMOD_VERSION_REGEX` | no | Regex, **first capture group** = version. Default matches `Version 2.x.x`. Check it against the real page! |
 | `CHECK_INTERVAL_HOURS` | no | Default `3` (decimals OK) |
 | `ATLAS_CHECK` | no | Default `true` |
-| `ENABLE_COMMANDS` | no | Default `true`. Enables `/servant` (keeps a gateway connection open) |
+| `ENABLE_COMMANDS` | no | Default `true`. Enables `/servant`, `/nikke`, `/student`, `/agent`, `/bd2`, `/genshin`, `/hsr`, `/resonator`, `/weapon` and `/tier-list` (keeps a gateway connection open) |
 | `NIKKE_CHECK` | no | Default `true` |
 | `NIKKE_API_URL` | no | Default `https://nikke-api.pages.dev` (data source for `/nikke`) |
+| `SCHALEDB_URL` | no | Default `https://schaledb.com` (data source for `/student`) |
+| `ZZZ_API_URL` | no | Default `https://static.nanoka.cc` (data source for `/agent` & `/weapon zzz`) |
+| `BD2_API_URL` | no | Default `https://api.dotgg.gg` (data source for `/bd2`) |
+| `GENSHIN_API_URL` | no | Default `https://static.nanoka.cc` (data source for `/genshin` & `/weapon genshin`) |
+| `HSR_API_URL` | no | Default `https://static.nanoka.cc` (data source for `/hsr` & `/weapon hsr`) |
+| `WUWA_API_URL` | no | Default `https://static.nanoka.cc` (data source for `/resonator` & `/weapon wuwa`) |
 | `RESET_REMINDERS`, `RESET_GAMES`, `FGO_RESET_UTC`, `NIKKE_RESET_UTC`, `RESET_WARN_MINUTES` | no | See *Daily reset reminders* |
 | `PING_ROLE_ID` | no | Role to ping on update |
 | `STATE_PATH` | no | Default `state.json` |
@@ -65,6 +71,54 @@ Text source: official English from the NA server when the servant exists there. 
 Same idea for NIKKE: start typing and autocomplete lists matches and their variants (`anis` → Anis, Anis: Sparkling Summer, Anis: Star; `anis summer` narrows it; Japanese/Korean names work too). The reply has the full illustration, class / burst / rarity / element / corporation / weapon, and Skill 1, Skill 2 and Burst with icons and cooldown. The text is the game's official English, with values at max skill level.
 
 Data comes from the community-run [nikke-api](https://nikke-api.pages.dev), which mirrors BlablaLink's public data (unofficial, free, non-commercial; game content © SHIFT UP / Level Infinite). If it ever goes down, only `/nikke` is affected. Point `NIKKE_API_URL` at a mirror or your own deployment to switch.
+
+## `/student <name>`
+
+Same idea for **Blue Archive**: start typing and autocomplete lists matching students and their variants (`hina` → Hina, Hina (Swimsuit), Hina (Dress); `hina swim` or `shina` narrows it; family names, nicknames and Japanese names work too). The reply has the portrait, squad / role / rarity / position, attack & defense types, school & club, weapon, terrain mood, and EX / Basic / Enhanced / Sub skills (including Bond Gear T2 and Unique Weapon ★★ upgrades) with icons and EX cost, shown at max skill level.
+
+Data and images come from [SchaleDB](https://schaledb.com) (unofficial, free, non-commercial; game content © NEXON Games / Yostar). If it ever goes down, only `/student` is affected. Point `SCHALEDB_URL` at a mirror to switch.
+
+## `/agent <name>`
+
+Same idea for **Zenless Zone Zero**: start typing and autocomplete lists matching agents and their variants (`anby` → Anby, Soldier 0 - Anby; `miyabi`, `星見`, specialties and elements work too). The reply has the portrait, rank / specialty / attribute / attack type / faction, and Core Skill (max level F, including Awakened Potential when available), Basic Attack, Dodge, Special Attack, Chain Attack & Ultimate, and Assist with their icons.
+
+Data and images come from [nanoka.cc](https://zzz.nanoka.cc) (unofficial, free, non-commercial; game content © HoYoverse / COGNOSPHERE). If it ever goes down, only `/agent` is affected. Point `ZZZ_API_URL` at a mirror to switch.
+
+## `/bd2 <name>`
+
+Same idea for **Brown Dust 2**: start typing a character or costume name (`justia`, `b-rank idol`, `venaka`, `eclipse`…) and autocomplete lists matching characters. The reply shows the character's portrait, element, damage type, target type (`Very Front` / `Vault`), knockback direction, exclusive gear, field ability, and every costume's skill at `+5` with Potential (plus Burst when available) along with a visual **AoE tile grid** showing the main target (`🎯`), base hit area, Potential range upgrades (`⬜`) and Burst range upgrades (`🟧`).
+
+Data and images come from [DotGG](https://dotgg.gg/brown-dust-2/characters/) / [Brown Dust 2 Wiki](https://browndust2.miraheze.org) (unofficial, free, non-commercial; game content © NEOWIZ / GAMFS N). If it ever goes down, only `/bd2` is affected. Point `BD2_API_URL` at a mirror to switch.
+
+## `/genshin <name>`
+
+Same idea for **Genshin Impact**: start typing (`furina`, `raiden`, `フリーナ`, `traveler pyro`…) and autocomplete lists matching characters. The reply shows the splash art, element, weapon, rarity, title/affiliation/constellation, Normal Attack, Elemental Skill, Elemental Burst (with CD & Energy Cost) and Passive Talents.
+
+Data and images come from [nanoka.cc](https://gi.nanoka.cc) (unofficial, free, non-commercial; game content © HoYoverse / COGNOSPHERE). Point `GENSHIN_API_URL` at a mirror to switch.
+
+## `/hsr <name>`
+
+Same idea for **Honkai: Star Rail**: start typing (`acheron`, `firefly`, `stelle ice`, `aglaea`, `黄泉`…) and autocomplete lists matching characters. The reply shows the splash art, Path, Combat Type, rarity, faction, Max Energy, Basic ATK (Lv.6), Skill / Ultimate / Talent (Lv.10), Technique, Memosprite skills (for Remembrance) and Bonus Abilities (A2/A4/A6 Traces) with icons.
+
+Data and images come from [nanoka.cc](https://hsr.nanoka.cc) (unofficial, free, non-commercial; game content © HoYoverse / COGNOSPHERE). Point `HSR_API_URL` at a mirror to switch.
+
+## `/resonator <name>`
+
+Same idea for **Wuthering Waves**: `/resonator` searches Resonators (`changli`, `jinhsi`, `rover havoc`, `散華`…) and shows their portrait, Attribute, Weapon, rarity, title/region, Normal Attack, Resonance Skill, Forte Circuit, Resonance Liberation, Intro/Outro Skills and Inherent Skills.
+
+Data and images come from [nanoka.cc](https://ww.nanoka.cc) (unofficial, free, non-commercial; game content © Kuro Games). Point `WUWA_API_URL` at a mirror to switch.
+
+## `/weapon <wuwa|genshin|hsr|zzz> <name>`
+
+Weapon, Light Cone and W-Engine lookup separated by game (all with autocomplete, max-level stats, passive scaling and official icons):
+- `/weapon wuwa <name>` — Wuthering Waves weapons (Lv.90 stats, R1 → R5)
+- `/weapon genshin <name>` — Genshin Impact weapons (Lv.90 stats, R1 & R5)
+- `/weapon hsr <name>` — Honkai: Star Rail Light Cones (Lv.80 HP/ATK/DEF, S1 → S5)
+- `/weapon zzz <name>` — Zenless Zone Zero W-Engines (Lv.60 stats, U1 & U5)
+
+## `/tier-list <game>`
+
+Shows a summary card with a clickable link, mode/tier overview table, extra resources and banner image pointing to the most reputable community tier list for each supported game (FGO GamePress/AppMedia, NIKKE Prydwen, Blue Archive Midokuni/SchaleGG, ZZZ Prydwen, Brown Dust 2 DotGG, Genshin Impact KeqingMains/Game8, HSR Prydwen, Wuthering Waves Prydwen).
 
 ## Requirements
 

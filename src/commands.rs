@@ -1,7 +1,14 @@
-//! Slash commands (gateway). Currently: /servant <name> with autocomplete.
+//! Slash commands (gateway): /servant, /nikke, /student, /agent, /bd2, /genshin, /hsr, /resonator, /weapon and /tier-list.
 use crate::atlas::{self, Ability, ServantEntry, ServantView};
+use crate::bd2::{self, Bd2Entry, Bd2View};
+use crate::bluearchive::{StudentEntry, StudentView};
+use crate::genshin::{self, GenshinIndex, GenshinView, GenshinWeaponView};
+use crate::hsr::{self, HsrIndex, HsrView, LightConeView};
 use crate::nikke::{self, NikkeEntry, NikkeView};
 use crate::search::search;
+use crate::tierlist;
+use crate::wuwa::{self, WeaponView, WuwaIndex, WuwaView};
+use crate::zzz::{self, AgentView, WEngineView, ZzzIndex};
 use serenity::all::*;
 use std::sync::{Arc, RwLock};
 use tracing::{info, warn};
@@ -11,6 +18,16 @@ pub struct Handler {
     pub servants: Arc<RwLock<Vec<ServantEntry>>>,
     pub nikkes: Arc<RwLock<Vec<NikkeEntry>>>,
     pub nikke_api: String,
+    pub students: Arc<RwLock<Vec<StudentEntry>>>,
+    pub zzz: Arc<RwLock<ZzzIndex>>,
+    pub zzz_api: String,
+    pub bd2: Arc<RwLock<Vec<Bd2Entry>>>,
+    pub genshin: Arc<RwLock<GenshinIndex>>,
+    pub genshin_api: String,
+    pub hsr: Arc<RwLock<HsrIndex>>,
+    pub hsr_api: String,
+    pub wuwa: Arc<RwLock<WuwaIndex>>,
+    pub wuwa_api: String,
 }
 
 #[async_trait]
@@ -31,8 +48,107 @@ impl EventHandler for Handler {
                     .required(true)
                     .set_autocomplete(true),
             );
-        if let Err(e) = Command::set_global_commands(&ctx.http, vec![cmd, nikke_cmd]).await {
-            warn!("could not register commands: {e:#}");
+        let student_cmd = CreateCommand::new("student")
+            .description("Show a Blue Archive student's skills (English, with icons)")
+            .add_option(
+                CreateCommandOption::new(CommandOptionType::String, "name", "Student name, start typing to search")
+                    .required(true)
+                    .set_autocomplete(true),
+            );
+        let agent_cmd = CreateCommand::new("agent")
+            .description("Show a Zenless Zone Zero agent's skills (English, with icons)")
+            .add_option(
+                CreateCommandOption::new(CommandOptionType::String, "name", "Agent name, start typing to search")
+                    .required(true)
+                    .set_autocomplete(true),
+            );
+        let bd2_cmd = CreateCommand::new("bd2")
+            .description("Show a Brown Dust 2 character's costumes, skills & AoE ranges")
+            .add_option(
+                CreateCommandOption::new(CommandOptionType::String, "name", "Character or costume name, start typing to search")
+                    .required(true)
+                    .set_autocomplete(true),
+            );
+        let genshin_cmd = CreateCommand::new("genshin")
+            .description("Show a Genshin Impact character's talents and passives (English)")
+            .add_option(
+                CreateCommandOption::new(CommandOptionType::String, "name", "Character name, start typing to search")
+                    .required(true)
+                    .set_autocomplete(true),
+            );
+        let hsr_cmd = CreateCommand::new("hsr")
+            .description("Show a Honkai: Star Rail character's skills and traces (English)")
+            .add_option(
+                CreateCommandOption::new(CommandOptionType::String, "name", "Character name, start typing to search")
+                    .required(true)
+                    .set_autocomplete(true),
+            );
+        let resonator_cmd = CreateCommand::new("resonator")
+            .description("Show a Wuthering Waves Resonator's skills and Forte (English)")
+            .add_option(
+                CreateCommandOption::new(CommandOptionType::String, "name", "Resonator name, start typing to search")
+                    .required(true)
+                    .set_autocomplete(true),
+            );
+        let weapon_cmd = CreateCommand::new("weapon")
+            .description("Show a weapon, Light Cone, or W-Engine's stats and passive")
+            .add_option(
+                CreateCommandOption::new(CommandOptionType::SubCommand, "wuwa", "Wuthering Waves weapon (R1 → R5)")
+                    .add_sub_option(
+                        CreateCommandOption::new(CommandOptionType::String, "name", "Weapon name, start typing to search")
+                            .required(true)
+                            .set_autocomplete(true),
+                    ),
+            )
+            .add_option(
+                CreateCommandOption::new(CommandOptionType::SubCommand, "genshin", "Genshin Impact weapon (R1 / R5)")
+                    .add_sub_option(
+                        CreateCommandOption::new(CommandOptionType::String, "name", "Weapon name, start typing to search")
+                            .required(true)
+                            .set_autocomplete(true),
+                    ),
+            )
+            .add_option(
+                CreateCommandOption::new(CommandOptionType::SubCommand, "hsr", "Honkai: Star Rail Light Cone (S1 → S5)")
+                    .add_sub_option(
+                        CreateCommandOption::new(CommandOptionType::String, "name", "Light Cone name, start typing to search")
+                            .required(true)
+                            .set_autocomplete(true),
+                    ),
+            )
+            .add_option(
+                CreateCommandOption::new(CommandOptionType::SubCommand, "zzz", "Zenless Zone Zero W-Engine (U1 / U5)")
+                    .add_sub_option(
+                        CreateCommandOption::new(CommandOptionType::String, "name", "W-Engine name, start typing to search")
+                            .required(true)
+                            .set_autocomplete(true),
+                    ),
+            );
+        let tierlist_cmd = CreateCommand::new("tier-list")
+            .description("Link and overview of the most reputable tier list for a supported gacha")
+            .add_option(
+                CreateCommandOption::new(CommandOptionType::String, "game", "Choose a game")
+                    .required(true)
+                    .add_string_choice("Fate/Grand Order (FGO)", "fgo")
+                    .add_string_choice("GODDESS OF VICTORY: NIKKE", "nikke")
+                    .add_string_choice("Blue Archive", "bluearchive")
+                    .add_string_choice("Zenless Zone Zero (ZZZ)", "zzz")
+                    .add_string_choice("Brown Dust 2 (BD2)", "bd2")
+                    .add_string_choice("Genshin Impact", "genshin")
+                    .add_string_choice("Honkai: Star Rail (HSR)", "hsr")
+                    .add_string_choice("Wuthering Waves (WuWa)", "wuwa"),
+            );
+        match Command::set_global_commands(
+            &ctx.http,
+            vec![cmd, nikke_cmd, student_cmd, agent_cmd, bd2_cmd, genshin_cmd, hsr_cmd, resonator_cmd, weapon_cmd, tierlist_cmd],
+        )
+        .await
+        {
+            Ok(cmds) => {
+                let names: Vec<&str> = cmds.iter().map(|c| c.name.as_str()).collect();
+                info!("registered {} global commands: {}", names.len(), names.join(", "));
+            }
+            Err(e) => warn!("could not register commands: {e:#}"),
         }
     }
 
@@ -40,18 +156,104 @@ impl EventHandler for Handler {
         match i {
             Interaction::Autocomplete(ac) => {
                 let q = ac.data.autocomplete().map(|a| a.value.to_string()).unwrap_or_default();
-                let choices: Vec<(String, String)> = if ac.data.name == "nikke" {
-                    let list = self.nikkes.read().unwrap();
-                    search(&list, &q, 25)
-                        .into_iter()
-                        .map(|n| (format!("{} — {} {} (Burst {})", n.name, n.rarity, n.class, n.burst), n.id.to_string()))
-                        .collect()
-                } else {
-                    let list = self.servants.read().unwrap();
-                    search(&list, &q, 25)
-                        .into_iter()
-                        .map(|s| (format!("{} — {} ★{} (#{})", s.name, s.class, s.rarity, s.collection_no), s.collection_no.to_string()))
-                        .collect()
+                let choices: Vec<(String, String)> = match ac.data.name.as_str() {
+                    "nikke" => {
+                        let list = self.nikkes.read().unwrap();
+                        search(&list, &q, 25)
+                            .into_iter()
+                            .map(|n| (format!("{} — {} {} (Burst {})", n.name, n.rarity, n.class, n.burst), n.id.to_string()))
+                            .collect()
+                    }
+                    "student" => {
+                        let list = self.students.read().unwrap();
+                        search(&list, &q, 25)
+                            .into_iter()
+                            .map(|s| (format!("{} — ★{} {} · {} ({})", s.name, s.rarity, s.role, s.bullet_type, s.school), s.id.to_string()))
+                            .collect()
+                    }
+                    "agent" => {
+                        let idx = self.zzz.read().unwrap();
+                        search(&idx.agents, &q, 25)
+                            .into_iter()
+                            .map(|a| (format!("{} — {}-Rank {} ({})", a.name, a.rank, a.specialty, a.element), a.id.to_string()))
+                            .collect()
+                    }
+                    "bd2" => {
+                        let list = self.bd2.read().unwrap();
+                        search(&list, &q, 25)
+                            .into_iter()
+                            .map(|c| {
+                                let label = format!(
+                                    "{} — ★{} {} {} ({} costume{})",
+                                    c.name, c.star, c.element, c.damage_type, c.costume_count,
+                                    if c.costume_count == 1 { "" } else { "s" }
+                                );
+                                (label, c.id.clone())
+                            })
+                            .collect()
+                    }
+                    "genshin" => {
+                        let idx = self.genshin.read().unwrap();
+                        search(&idx.chars, &q, 25)
+                            .into_iter()
+                            .map(|c| (format!("{} — ★{} {} {}", c.name, c.rarity, c.element, c.weapon), c.id.clone()))
+                            .collect()
+                    }
+                    "hsr" => {
+                        let idx = self.hsr.read().unwrap();
+                        search(&idx.chars, &q, 25)
+                            .into_iter()
+                            .map(|c| (format!("{} — ★{} {} ({})", c.name, c.rarity, c.path, c.element), c.id.clone()))
+                            .collect()
+                    }
+                    "resonator" => {
+                        let idx = self.wuwa.read().unwrap();
+                        search(&idx.chars, &q, 25)
+                            .into_iter()
+                            .map(|c| (format!("{} — ★{} {} {}", c.name, c.rarity, c.element, c.weapon), c.id.clone()))
+                            .collect()
+                    }
+                    "weapon" => {
+                        let sub = ac.data.options.first().map(|o| o.name.as_str()).unwrap_or("");
+                        match sub {
+                            "wuwa" => {
+                                let idx = self.wuwa.read().unwrap();
+                                search(&idx.weapons, &q, 25)
+                                    .into_iter()
+                                    .map(|w| (format!("{} — ★{} {}", w.name, w.rarity, w.weapon_type), w.id.clone()))
+                                    .collect()
+                            }
+                            "genshin" => {
+                                let idx = self.genshin.read().unwrap();
+                                search(&idx.weapons, &q, 25)
+                                    .into_iter()
+                                    .map(|w| (format!("{} — ★{} {}", w.name, w.rarity, w.weapon_type), w.id.clone()))
+                                    .collect()
+                            }
+                            "hsr" => {
+                                let idx = self.hsr.read().unwrap();
+                                search(&idx.lightcones, &q, 25)
+                                    .into_iter()
+                                    .map(|lc| (format!("{} — ★{} {}", lc.name, lc.rarity, lc.path), lc.id.clone()))
+                                    .collect()
+                            }
+                            "zzz" => {
+                                let idx = self.zzz.read().unwrap();
+                                search(&idx.wengines, &q, 25)
+                                    .into_iter()
+                                    .map(|w| (format!("{} — {}-Rank {}", w.name, w.rank, w.specialty), w.id.to_string()))
+                                    .collect()
+                            }
+                            _ => Vec::new(),
+                        }
+                    }
+                    _ => {
+                        let list = self.servants.read().unwrap();
+                        search(&list, &q, 25)
+                            .into_iter()
+                            .map(|s| (format!("{} — {} ★{} (#{})", s.name, s.class, s.rarity, s.collection_no), s.collection_no.to_string()))
+                            .collect()
+                    }
                 };
                 let mut resp = CreateAutocompleteResponse::new();
                 for (n, v) in choices {
@@ -61,15 +263,54 @@ impl EventHandler for Handler {
                     warn!("autocomplete failed: {e:#}");
                 }
             }
-            Interaction::Command(cmd) if cmd.data.name == "servant" || cmd.data.name == "nikke" => {
-                let arg = cmd.data.options().iter().find_map(|o| match o.value {
-                    ResolvedValue::String(s) => Some(s.to_string()),
-                    _ => None,
-                }).unwrap_or_default();
+            Interaction::Command(cmd) if matches!(cmd.data.name.as_str(), "servant" | "nikke" | "student" | "agent" | "bd2" | "genshin" | "hsr" | "resonator" | "weapon" | "tier-list") => {
+                let resolved = cmd.data.options();
+                let (subcmd, arg) = match resolved.first() {
+                    Some(ResolvedOption { name, value: ResolvedValue::SubCommand(sub_opts), .. }) => {
+                        let a = sub_opts
+                            .iter()
+                            .find_map(|o| match o.value {
+                                ResolvedValue::String(s) => Some(s.to_string()),
+                                _ => None,
+                            })
+                            .unwrap_or_default();
+                        (Some(*name), a)
+                    }
+                    _ => {
+                        let a = resolved
+                            .iter()
+                            .find_map(|o| match o.value {
+                                ResolvedValue::String(s) => Some(s.to_string()),
+                                _ => None,
+                            })
+                            .unwrap_or_default();
+                        (None, a)
+                    }
+                };
                 if cmd.defer(&ctx.http).await.is_err() {
                     return;
                 }
-                let res = if cmd.data.name == "nikke" { self.nikke(&arg).await } else { self.servant(&arg).await };
+                let res = match cmd.data.name.as_str() {
+                    "nikke" => self.nikke(&arg).await,
+                    "student" => self.student(&arg),
+                    "agent" => self.agent(&arg).await,
+                    "bd2" => self.bd2(&arg),
+                    "genshin" => self.genshin(&arg).await,
+                    "hsr" => self.hsr(&arg).await,
+                    "resonator" => self.wuwa(&arg).await,
+                    "weapon" => match subcmd.unwrap_or("") {
+                        "wuwa" => self.wuwa_weapon(&arg).await,
+                        "genshin" => self.genshin_weapon(&arg).await,
+                        "hsr" => self.hsr_lightcone(&arg).await,
+                        "zzz" => self.zzz_wengine(&arg).await,
+                        other => Err(format!("Unknown weapon game `{other}`.")),
+                    },
+                    "tier-list" => match tierlist::embed_for(&arg) {
+                        Some(e) => Ok(vec![e]),
+                        None => Err(format!("Unknown game `{arg}` for `/tier-list`.")),
+                    },
+                    _ => self.servant(&arg).await,
+                };
                 let edit = match res {
                     Ok(embeds) => EditInteractionResponse::new().embeds(embeds),
                     Err(msg) => EditInteractionResponse::new().content(msg),
@@ -84,6 +325,242 @@ impl EventHandler for Handler {
 }
 
 impl Handler {
+    async fn wuwa_weapon(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
+        let (version, id, jp_name) = {
+            let idx = self.wuwa.read().unwrap();
+            if idx.weapons.is_empty() {
+                return Err("Wuthering Waves weapon database is still loading, try again in a moment (╥﹏╥)".into());
+            }
+            let entry = idx
+                .weapons
+                .iter()
+                .find(|w| w.id.eq_ignore_ascii_case(arg))
+                .or_else(|| search(&idx.weapons, arg, 1).first().copied());
+            let Some(w) = entry else {
+                return Err(format!("No Wuthering Waves weapon found for `{arg}` (≧﹏≦)"));
+            };
+            (idx.version.clone(), w.id.clone(), w.jp_name.clone())
+        };
+        match wuwa::fetch_weapon_view(&self.http, &self.wuwa_api, &version, &id, jp_name).await {
+            Ok(Some(v)) => Ok(wuwa_weapon_embeds(&v)),
+            Ok(None) => Err("Weapon not found in the Wuthering Waves database.".into()),
+            Err(e) => {
+                warn!("wuwa weapon fetch failed: {e:#}");
+                Err("The Wuthering Waves database didn't answer, try again in a moment (╥﹏╥)".into())
+            }
+        }
+    }
+
+    async fn genshin_weapon(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
+        let (version, id, jp_name) = {
+            let idx = self.genshin.read().unwrap();
+            if idx.weapons.is_empty() {
+                return Err("Genshin Impact weapon database is still loading, try again in a moment (╥﹏╥)".into());
+            }
+            let entry = idx
+                .weapons
+                .iter()
+                .find(|w| w.id.eq_ignore_ascii_case(arg))
+                .or_else(|| search(&idx.weapons, arg, 1).first().copied());
+            let Some(w) = entry else {
+                return Err(format!("No Genshin Impact weapon found for `{arg}` (≧﹏≦)"));
+            };
+            (idx.version.clone(), w.id.clone(), w.jp_name.clone())
+        };
+        match genshin::fetch_weapon_view(&self.http, &self.genshin_api, &version, &id, jp_name).await {
+            Ok(Some(v)) => Ok(genshin_weapon_embeds(&v)),
+            Ok(None) => Err("Weapon not found in the Genshin Impact database.".into()),
+            Err(e) => {
+                warn!("genshin weapon fetch failed: {e:#}");
+                Err("The Genshin Impact database didn't answer, try again in a moment (╥﹏╥)".into())
+            }
+        }
+    }
+
+    async fn hsr_lightcone(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
+        let (version, id, jp_name) = {
+            let idx = self.hsr.read().unwrap();
+            if idx.lightcones.is_empty() {
+                return Err("Honkai: Star Rail Light Cone database is still loading, try again in a moment (╥﹏╥)".into());
+            }
+            let entry = idx
+                .lightcones
+                .iter()
+                .find(|lc| lc.id.eq_ignore_ascii_case(arg))
+                .or_else(|| search(&idx.lightcones, arg, 1).first().copied());
+            let Some(lc) = entry else {
+                return Err(format!("No Honkai: Star Rail Light Cone found for `{arg}` (≧﹏≦)"));
+            };
+            (idx.version.clone(), lc.id.clone(), lc.jp_name.clone())
+        };
+        match hsr::fetch_lightcone_view(&self.http, &self.hsr_api, &version, &id, jp_name).await {
+            Ok(Some(v)) => Ok(hsr_lightcone_embeds(&v)),
+            Ok(None) => Err("Light Cone not found in the Honkai: Star Rail database.".into()),
+            Err(e) => {
+                warn!("hsr lightcone fetch failed: {e:#}");
+                Err("The Honkai: Star Rail database didn't answer, try again in a moment (╥﹏╥)".into())
+            }
+        }
+    }
+
+    async fn zzz_wengine(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
+        let (version, id, jp_name, nouns) = {
+            let idx = self.zzz.read().unwrap();
+            if idx.wengines.is_empty() {
+                return Err("Zenless Zone Zero W-Engine database is still loading, try again in a moment (╥﹏╥)".into());
+            }
+            let entry = match arg.parse::<u64>() {
+                Ok(id) => idx.wengines.iter().find(|w| w.id == id),
+                Err(_) => search(&idx.wengines, arg, 1).first().copied(),
+            };
+            let Some(w) = entry else {
+                return Err(format!("No Zenless Zone Zero W-Engine found for `{arg}` (≧﹏≦)"));
+            };
+            (idx.version.clone(), w.id, w.jp_name.clone(), idx.nouns.clone())
+        };
+        match zzz::fetch_wengine_view(&self.http, &self.zzz_api, &version, id, jp_name, &nouns).await {
+            Ok(Some(v)) => Ok(zzz_wengine_embeds(&v)),
+            Ok(None) => Err("W-Engine not found in the Zenless Zone Zero database.".into()),
+            Err(e) => {
+                warn!("zzz w-engine fetch failed: {e:#}");
+                Err("The Zenless Zone Zero database didn't answer, try again in a moment (╥﹏╥)".into())
+            }
+        }
+    }
+
+    async fn wuwa(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
+        let (version, id, jp_name) = {
+            let idx = self.wuwa.read().unwrap();
+            if idx.chars.is_empty() {
+                return Err("Wuthering Waves database is still loading, try again in a moment (╥﹏╥)".into());
+            }
+            let entry = idx
+                .chars
+                .iter()
+                .find(|c| c.id.eq_ignore_ascii_case(arg))
+                .or_else(|| search(&idx.chars, arg, 1).first().copied());
+            let Some(c) = entry else {
+                return Err(format!("No Wuthering Waves Resonator found for `{arg}` (≧﹏≦)"));
+            };
+            (idx.version.clone(), c.id.clone(), c.jp_name.clone())
+        };
+        match wuwa::fetch_view(&self.http, &self.wuwa_api, &version, &id, jp_name).await {
+            Ok(Some(v)) => Ok(wuwa_embeds(&v)),
+            Ok(None) => Err("Resonator not found in the Wuthering Waves database.".into()),
+            Err(e) => {
+                warn!("wuwa fetch failed: {e:#}");
+                Err("The Wuthering Waves database didn't answer, try again in a moment (╥﹏╥)".into())
+            }
+        }
+    }
+
+    async fn genshin(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
+        let (version, id, jp_name) = {
+            let idx = self.genshin.read().unwrap();
+            if idx.chars.is_empty() {
+                return Err("Genshin Impact database is still loading, try again in a moment (╥﹏╥)".into());
+            }
+            let entry = idx
+                .chars
+                .iter()
+                .find(|c| c.id.eq_ignore_ascii_case(arg))
+                .or_else(|| search(&idx.chars, arg, 1).first().copied());
+            let Some(c) = entry else {
+                return Err(format!("No Genshin Impact character found for `{arg}` (≧﹏≦)"));
+            };
+            (idx.version.clone(), c.id.clone(), c.jp_name.clone())
+        };
+        match genshin::fetch_view(&self.http, &self.genshin_api, &version, &id, jp_name).await {
+            Ok(Some(v)) => Ok(genshin_embeds(&v)),
+            Ok(None) => Err("Character not found in the Genshin Impact database.".into()),
+            Err(e) => {
+                warn!("genshin fetch failed: {e:#}");
+                Err("The Genshin Impact database didn't answer, try again in a moment (╥﹏╥)".into())
+            }
+        }
+    }
+
+    async fn hsr(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
+        let (version, id, jp_name) = {
+            let idx = self.hsr.read().unwrap();
+            if idx.chars.is_empty() {
+                return Err("Honkai: Star Rail database is still loading, try again in a moment (╥﹏╥)".into());
+            }
+            let entry = idx
+                .chars
+                .iter()
+                .find(|c| c.id.eq_ignore_ascii_case(arg))
+                .or_else(|| search(&idx.chars, arg, 1).first().copied());
+            let Some(c) = entry else {
+                return Err(format!("No Honkai: Star Rail character found for `{arg}` (≧﹏≦)"));
+            };
+            (idx.version.clone(), c.id.clone(), c.jp_name.clone())
+        };
+        match hsr::fetch_view(&self.http, &self.hsr_api, &version, &id, jp_name).await {
+            Ok(Some(v)) => Ok(hsr_embeds(&v)),
+            Ok(None) => Err("Character not found in the Honkai: Star Rail database.".into()),
+            Err(e) => {
+                warn!("hsr fetch failed: {e:#}");
+                Err("The Honkai: Star Rail database didn't answer, try again in a moment (╥﹏╥)".into())
+            }
+        }
+    }
+
+    fn bd2(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
+        let list = self.bd2.read().unwrap();
+        if list.is_empty() {
+            return Err("Brown Dust 2 database is still loading, try again in a moment (╥﹏╥)".into());
+        }
+        let found = list
+            .iter()
+            .find(|c| c.id.eq_ignore_ascii_case(arg))
+            .or_else(|| search(&list, arg, 1).first().copied());
+        match found {
+            Some(c) => Ok(bd2_embeds(&c.view)),
+            None => Err(format!("No Brown Dust 2 character found for `{arg}` (≧﹏≦)")),
+        }
+    }
+
+    async fn agent(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
+        let (version, id, jp_name, nouns) = {
+            let idx = self.zzz.read().unwrap();
+            if idx.agents.is_empty() {
+                return Err("Zenless Zone Zero database is still loading, try again in a moment (╥﹏╥)".into());
+            }
+            let entry = match arg.parse::<u64>() {
+                Ok(id) => idx.agents.iter().find(|a| a.id == id),
+                Err(_) => search(&idx.agents, arg, 1).first().copied(),
+            };
+            let Some(a) = entry else {
+                return Err(format!("No ZZZ agent found for `{arg}` (≧﹏≦)"));
+            };
+            (idx.version.clone(), a.id, a.jp_name.clone(), idx.nouns.clone())
+        };
+        match zzz::fetch_view(&self.http, &self.zzz_api, &version, id, jp_name, &nouns).await {
+            Ok(Some(v)) => Ok(agent_embeds(&v)),
+            Ok(None) => Err("Agent not found in the Zenless Zone Zero database.".into()),
+            Err(e) => {
+                warn!("zzz agent fetch failed: {e:#}");
+                Err("The Zenless Zone Zero database didn't answer, try again in a moment (╥﹏╥)".into())
+            }
+        }
+    }
+
+    fn student(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
+        let list = self.students.read().unwrap();
+        if list.is_empty() {
+            return Err("Blue Archive database is still loading, try again in a moment (╥﹏╥)".into());
+        }
+        let found = match arg.parse::<u64>() {
+            Ok(id) => list.iter().find(|s| s.id == id),
+            Err(_) => search(&list, arg, 1).first().copied(),
+        };
+        match found {
+            Some(s) => Ok(student_embeds(&s.view)),
+            None => Err(format!("No Blue Archive student found for `{arg}` (≧﹏≦)")),
+        }
+    }
+
     async fn nikke(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
         let id = match arg.parse::<u64>() {
             Ok(n) => n,
@@ -169,6 +646,36 @@ fn trunc(s: &str, n: usize) -> String {
     if s.chars().count() <= n { s.to_string() } else { s.chars().take(n).collect::<String>() + "…" }
 }
 
+/// Fair water-filling character budget across skill embeds so the whole reply stays under
+/// Discord's 6,000-char total embed limit without truncating short skills unnecessarily.
+fn budget_lengths(lens: &[usize], total: usize) -> Vec<usize> {
+    let mut caps = vec![0usize; lens.len()];
+    let mut remaining = total;
+    let mut active: Vec<usize> = (0..lens.len()).collect();
+    while !active.is_empty() {
+        let share = remaining / active.len();
+        let mut next = Vec::new();
+        let mut shrunk = false;
+        for i in active {
+            if lens[i] <= share {
+                caps[i] = lens[i];
+                remaining -= lens[i];
+                shrunk = true;
+            } else {
+                next.push(i);
+            }
+        }
+        if !shrunk {
+            for i in next {
+                caps[i] = share;
+            }
+            break;
+        }
+        active = next;
+    }
+    caps
+}
+
 fn nikke_embeds(v: &NikkeView) -> Vec<CreateEmbed> {
     let colour = match v.rarity.as_str() { "SSR" => 0xE5B93C, "SR" => 0xA060D0, _ => 0x5090E0 };
     let mut main = CreateEmbed::new()
@@ -192,4 +699,470 @@ fn nikke_embeds(v: &NikkeView) -> Vec<CreateEmbed> {
         out.push(e);
     }
     out
+}
+
+fn student_embeds(v: &StudentView) -> Vec<CreateEmbed> {
+    let colour = match v.bullet_raw.as_str() {
+        "Explosion" => 0xA70C19,
+        "Pierce" => 0xBF8819,
+        "Mystic" => 0x216F9C,
+        "Sonic" => 0x9431A5,
+        _ => 0x128AFA,
+    };
+    let stars = "★".repeat(v.rarity as usize);
+    let title = match &v.jp_name {
+        Some(jp) => format!("{} ({jp})", v.name),
+        None => v.name.clone(),
+    };
+    let school_club = if v.club.is_empty() { v.school.clone() } else { format!("{} · {}", v.school, v.club) };
+    let main = CreateEmbed::new()
+        .title(title)
+        .url(&v.url)
+        .description(format!(
+            "**{}** · {} · {stars} · {}\n{} / {} · {} · {}\n{}",
+            v.squad, v.role, v.position, v.bullet_type, v.armor_type, school_club, v.weapon_type, v.terrain
+        ))
+        .colour(colour)
+        .image(&v.portrait)
+        .thumbnail(&v.thumb)
+        .footer(CreateEmbedFooter::new("Skill values shown at max level · SchaleDB"));
+    let mut out = vec![main];
+    for s in &v.skills {
+        let meta = if s.meta.is_empty() { String::new() } else { format!("\n\n*{}*", s.meta) };
+        let mut e = CreateEmbed::new()
+            .title(format!("{}: {}", s.label, s.name))
+            .description(format!("{}{meta}", trunc(&s.desc, 3500)))
+            .colour(colour);
+        if let Some(i) = &s.icon { e = e.thumbnail(i); }
+        out.push(e);
+    }
+    out.truncate(10);
+    out
+}
+
+fn agent_embeds(v: &AgentView) -> Vec<CreateEmbed> {
+    let colour = match v.element_id {
+        200 => 0xF0D12B, // Physical
+        201 => 0xFF5521, // Fire
+        202 => 0x98EFF0, // Ice / Frost
+        203 => 0x2EB6FF, // Electric
+        204 => 0x4CD964, // Wind
+        205 => 0xFE437E, // Ether
+        300 => 0xF5E6A3, // Lumiflux
+        _ => 0xE5B93C,
+    };
+    let title = match &v.jp_name {
+        Some(jp) => format!("{} ({jp})", v.name),
+        None => v.name.clone(),
+    };
+    let line1 = if v.hit_type.is_empty() {
+        format!("**{}-Rank** · {} · {}", v.rank, v.specialty, v.element)
+    } else {
+        format!("**{}-Rank** · {} · {} · {}", v.rank, v.specialty, v.element, v.hit_type)
+    };
+    let desc = if v.faction.is_empty() { line1 } else { format!("{line1}\n{}", v.faction) };
+    let footer = if v.has_potential {
+        "Core Skill at max level (F) · Awakened Potential · nanoka.cc"
+    } else {
+        "Core Skill at max level (F) · nanoka.cc"
+    };
+    let mut main = CreateEmbed::new()
+        .title(title)
+        .url(&v.url)
+        .description(desc)
+        .colour(colour)
+        .footer(CreateEmbedFooter::new(footer));
+    if let Some(p) = &v.portrait { main = main.image(p); }
+    if let Some(t) = &v.thumb { main = main.thumbnail(t); }
+
+    let lens: Vec<usize> = v.skills.iter().map(|s| s.desc.chars().count()).collect();
+    let caps = budget_lengths(&lens, 5000);
+
+    let mut out = vec![main];
+    for (s, cap) in v.skills.iter().zip(caps) {
+        let e = CreateEmbed::new()
+            .title(&s.label)
+            .description(trunc(&s.desc, cap.min(3500)))
+            .colour(colour)
+            .thumbnail(&s.icon);
+        out.push(e);
+    }
+    out.truncate(10);
+    out
+}
+
+fn bd2_embeds(v: &Bd2View) -> Vec<CreateEmbed> {
+    let colour = match v.element.to_lowercase().as_str() {
+        "fire" => 0xE84C3D,
+        "water" => 0x3498DB,
+        "wind" => 0x2ECC71,
+        "light" => 0xF1C40F,
+        "darkness" => 0x9B59B6,
+        _ => 0xE5B93C,
+    };
+    let stars = "★".repeat(v.star as usize);
+    let arrow = bd2::knockback_arrow(&v.knockback);
+    let kb = if arrow.is_empty() { v.knockback.clone() } else { format!("{} {arrow}", v.knockback) };
+    let mut lines = vec![
+        format!("**{stars}** · {} · {}", v.element, v.damage_type),
+        format!("Target: **{}** · Knockback: **{kb}**", v.attack_target),
+    ];
+    if let Some(g) = &v.gear {
+        lines[1].push_str(&format!(" · Exclusive Gear: *{g}*"));
+    }
+    if let Some((aname, atext)) = &v.ability {
+        if atext.is_empty() {
+            lines.push(format!("Field Ability: **{aname}**"));
+        } else {
+            lines.push(format!("Field Ability: **{aname}** — {}", trunc(atext, 220)));
+        }
+    }
+    let mut main = CreateEmbed::new()
+        .title(&v.name)
+        .url(&v.url)
+        .description(lines.join("\n"))
+        .colour(colour)
+        .footer(CreateEmbedFooter::new("Costume skills shown at +5 with Potential · DotGG / BD2 Wiki"));
+    if let Some(img) = &v.image { main = main.image(img); }
+
+    let costumes = &v.costumes[..v.costumes.len().min(9)];
+    let overhead: usize = costumes
+        .iter()
+        .map(|c| c.costume_name.chars().count() + c.skill_name.chars().count() + c.range_grid.chars().count() + c.meta.chars().count() + 16)
+        .sum();
+    let text_budget = 5200usize.saturating_sub(overhead).max(800);
+    let lens: Vec<usize> = costumes.iter().map(|c| c.desc.chars().count()).collect();
+    let caps = budget_lengths(&lens, text_budget);
+
+    let mut out = vec![main];
+    for (c, cap) in costumes.iter().zip(caps) {
+        let mut body = trunc(&c.desc, cap.min(3000));
+        if !c.range_grid.is_empty() {
+            body.push_str("\n\n");
+            body.push_str(&c.range_grid);
+        }
+        if !c.meta.is_empty() {
+            body.push_str(&format!("\n\n*{}*", c.meta));
+        }
+        let mut e = CreateEmbed::new()
+            .title(format!("{} — {}", c.costume_name, c.skill_name))
+            .description(body)
+            .colour(colour);
+        if let Some(img) = &c.image { e = e.thumbnail(img); }
+        out.push(e);
+    }
+    out.truncate(10);
+    out
+}
+
+fn genshin_embeds(v: &GenshinView) -> Vec<CreateEmbed> {
+    let colour = match v.element.as_str() {
+        "Pyro" => 0xEF7938,
+        "Hydro" => 0x4CC2F1,
+        "Anemo" => 0x74C2A8,
+        "Electro" => 0xAF8EC1,
+        "Dendro" => 0xA5C83B,
+        "Cryo" => 0x9FD6E3,
+        "Geo" => 0xFAB632,
+        _ => 0xE5B93C,
+    };
+    let stars = "★".repeat(v.rarity as usize);
+    let title = match &v.jp_name {
+        Some(jp) => format!("{} ({jp})", v.name),
+        None => v.name.clone(),
+    };
+    let mut lines = vec![format!("**{stars}** · {} · {}", v.element, v.weapon)];
+    let sub: Vec<&str> = [v.title.as_str(), v.affiliation.as_str(), v.constellation.as_str()]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect();
+    if !sub.is_empty() {
+        lines.push(sub.join(" · "));
+    }
+    let mut main = CreateEmbed::new()
+        .title(title)
+        .url(&v.url)
+        .description(lines.join("\n"))
+        .colour(colour)
+        .footer(CreateEmbedFooter::new("Genshin Impact · nanoka.cc"));
+    if let Some(p) = &v.portrait { main = main.image(p); }
+    if let Some(t) = &v.thumb { main = main.thumbnail(t); }
+
+    let lens: Vec<usize> = v.skills.iter().map(|s| s.desc.chars().count()).collect();
+    let caps = budget_lengths(&lens, 5000);
+
+    let mut out = vec![main];
+    for (s, cap) in v.skills.iter().zip(caps) {
+        let meta = if s.meta.is_empty() { String::new() } else { format!("\n\n*{}*", s.meta) };
+        let mut e = CreateEmbed::new()
+            .title(format!("{}: {}", s.label, s.name))
+            .description(format!("{}{meta}", trunc(&s.desc, cap.min(3500))))
+            .colour(colour);
+        if let Some(i) = &s.icon { e = e.thumbnail(i); }
+        out.push(e);
+    }
+    out.truncate(10);
+    out
+}
+
+fn hsr_embeds(v: &HsrView) -> Vec<CreateEmbed> {
+    let colour = match v.element {
+        "Physical" => 0xC0C0C8,
+        "Fire" => 0xF4634E,
+        "Ice" => 0x47C7FD,
+        "Lightning" => 0xC65BFF,
+        "Wind" => 0x5CD6A8,
+        "Quantum" => 0x6E6BF7,
+        "Imaginary" => 0xF4D258,
+        _ => 0xE5B93C,
+    };
+    let stars = "★".repeat(v.rarity as usize);
+    let title = match &v.jp_name {
+        Some(jp) => format!("{} ({jp})", v.name),
+        None => v.name.clone(),
+    };
+    let mut lines = vec![format!("**{stars}** · {} · {}", v.path, v.element)];
+    let mut sub = Vec::new();
+    if !v.faction.is_empty() {
+        sub.push(v.faction.clone());
+    }
+    if v.energy > 0 {
+        sub.push(format!("Max Energy {}", v.energy));
+    }
+    if !sub.is_empty() {
+        lines.push(sub.join(" · "));
+    }
+    let main = CreateEmbed::new()
+        .title(title)
+        .url(&v.url)
+        .description(lines.join("\n"))
+        .colour(colour)
+        .image(&v.portrait)
+        .thumbnail(&v.thumb)
+        .footer(CreateEmbedFooter::new("Basic Lv.6 · Skill/Ult/Talent Lv.10 · nanoka.cc"));
+
+    let lens: Vec<usize> = v.skills.iter().map(|s| s.desc.chars().count()).collect();
+    let caps = budget_lengths(&lens, 5000);
+
+    let mut out = vec![main];
+    for (s, cap) in v.skills.iter().zip(caps) {
+        let meta = if s.meta.is_empty() { String::new() } else { format!("\n\n*{}*", s.meta) };
+        let mut e = CreateEmbed::new()
+            .title(format!("{}: {}", s.label, s.name))
+            .description(format!("{}{meta}", trunc(&s.desc, cap.min(3500))))
+            .colour(colour);
+        if let Some(i) = &s.icon { e = e.thumbnail(i); }
+        out.push(e);
+    }
+    out.truncate(10);
+    out
+}
+
+fn wuwa_embeds(v: &WuwaView) -> Vec<CreateEmbed> {
+    let colour = match v.element {
+        "Glacio" => 0x41AEFB,
+        "Fusion" => 0xF0744E,
+        "Electro" => 0xB46BFF,
+        "Aero" => 0x55FFB5,
+        "Spectro" => 0xF8E56C,
+        "Havoc" => 0xE649A6,
+        _ => 0xE5B93C,
+    };
+    let stars = "★".repeat(v.rarity as usize);
+    let title = match &v.jp_name {
+        Some(jp) => format!("{} ({jp})", v.name),
+        None => v.name.clone(),
+    };
+    let mut lines = vec![format!("**{stars}** · {} · {}", v.element, v.weapon)];
+    let sub: Vec<&str> = [v.title.as_str(), v.region.as_str()]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect();
+    if !sub.is_empty() {
+        lines.push(sub.join(" · "));
+    }
+    let mut main = CreateEmbed::new()
+        .title(title)
+        .url(&v.url)
+        .description(lines.join("\n"))
+        .colour(colour)
+        .footer(CreateEmbedFooter::new("Wuthering Waves · nanoka.cc"));
+    if let Some(p) = &v.portrait { main = main.image(p); }
+    if let Some(t) = &v.thumb { main = main.thumbnail(t); }
+
+    let lens: Vec<usize> = v.skills.iter().map(|s| s.desc.chars().count()).collect();
+    let caps = budget_lengths(&lens, 5000);
+
+    let mut out = vec![main];
+    for (s, cap) in v.skills.iter().zip(caps) {
+        let mut e = CreateEmbed::new()
+            .title(format!("{}: {}", s.label, s.name))
+            .description(trunc(&s.desc, cap.min(3500)))
+            .colour(colour);
+        if let Some(i) = &s.icon { e = e.thumbnail(i); }
+        out.push(e);
+    }
+    out.truncate(10);
+    out
+}
+
+fn rarity_colour(rarity: u8) -> u32 {
+    match rarity {
+        5 => 0xE5B93C,
+        4 => 0xA060D0,
+        3 => 0x5090E0,
+        2 => 0x55C98B,
+        _ => 0x909098,
+    }
+}
+
+fn wuwa_weapon_embeds(v: &WeaponView) -> Vec<CreateEmbed> {
+    let colour = rarity_colour(v.rarity);
+    let stars = "★".repeat(v.rarity as usize);
+    let title = match &v.jp_name {
+        Some(jp) => format!("{} ({jp})", v.name),
+        None => v.name.clone(),
+    };
+    let mut parts = vec![format!("**{stars}** · {}", v.weapon_type)];
+    if !v.stats.is_empty() {
+        parts.push(v.stats.clone());
+    }
+    if !v.effect_desc.is_empty() {
+        let heading = if v.effect_name.is_empty() {
+            "**Passive (R1 → R5)**".to_string()
+        } else {
+            format!("**{}** *(R1 → R5)*", v.effect_name)
+        };
+        parts.push(format!("\n{heading}\n{}", trunc(&v.effect_desc, 3000)));
+    }
+    if !v.lore.is_empty() {
+        parts.push(format!("\n*{}*", trunc(&v.lore, 400)));
+    }
+    let mut main = CreateEmbed::new()
+        .title(title)
+        .url(&v.url)
+        .description(parts.join("\n"))
+        .colour(colour)
+        .footer(CreateEmbedFooter::new("Wuthering Waves Weapon · nanoka.cc"));
+    if let Some(i) = &v.icon { main = main.thumbnail(i); }
+    vec![main]
+}
+
+fn genshin_weapon_embeds(v: &GenshinWeaponView) -> Vec<CreateEmbed> {
+    let colour = rarity_colour(v.rarity);
+    let stars = "★".repeat(v.rarity as usize);
+    let title = match &v.jp_name {
+        Some(jp) => format!("{} ({jp})", v.name),
+        None => v.name.clone(),
+    };
+    let mut parts = vec![format!("**{stars}** · {}", v.weapon_type)];
+    if !v.stats.is_empty() {
+        parts.push(v.stats.clone());
+    }
+    if !v.passive_desc.is_empty() {
+        let heading = if v.passive_name.is_empty() {
+            "**Refinement**".to_string()
+        } else {
+            format!("**{}**", v.passive_name)
+        };
+        parts.push(format!("\n{heading}\n{}", trunc(&v.passive_desc, 3200)));
+    }
+    if !v.lore.is_empty() {
+        parts.push(format!("\n*{}*", trunc(&v.lore, 350)));
+    }
+    let mut main = CreateEmbed::new()
+        .title(title)
+        .url(&v.url)
+        .description(parts.join("\n"))
+        .colour(colour)
+        .footer(CreateEmbedFooter::new("Genshin Impact Weapon · nanoka.cc"));
+    if let Some(i) = &v.icon { main = main.thumbnail(i); }
+    vec![main]
+}
+
+fn hsr_lightcone_embeds(v: &LightConeView) -> Vec<CreateEmbed> {
+    let colour = rarity_colour(v.rarity);
+    let stars = "★".repeat(v.rarity as usize);
+    let title = match &v.jp_name {
+        Some(jp) => format!("{} ({jp})", v.name),
+        None => v.name.clone(),
+    };
+    let mut parts = vec![format!("**{stars}** · {}", v.path)];
+    if !v.stats.is_empty() {
+        parts.push(v.stats.clone());
+    }
+    if !v.passive_desc.is_empty() {
+        let heading = if v.passive_name.is_empty() {
+            "**Superimposition (S1 → S5)**".to_string()
+        } else {
+            format!("**{}** *(S1 → S5)*", v.passive_name)
+        };
+        parts.push(format!("\n{heading}\n{}", trunc(&v.passive_desc, 3200)));
+    }
+    if !v.lore.is_empty() {
+        parts.push(format!("\n*{}*", trunc(&v.lore, 350)));
+    }
+    let main = CreateEmbed::new()
+        .title(title)
+        .url(&v.url)
+        .description(parts.join("\n"))
+        .colour(colour)
+        .thumbnail(&v.image)
+        .footer(CreateEmbedFooter::new("Honkai: Star Rail Light Cone · nanoka.cc"));
+    vec![main]
+}
+
+fn zzz_wengine_embeds(v: &WEngineView) -> Vec<CreateEmbed> {
+    let colour = match v.rank {
+        "S" => 0xE5B93C,
+        "A" => 0xA060D0,
+        "B" => 0x5090E0,
+        _ => 0x909098,
+    };
+    let title = match &v.jp_name {
+        Some(jp) => format!("{} ({jp})", v.name),
+        None => v.name.clone(),
+    };
+    let mut parts = vec![format!("**{}-Rank** · {}", v.rank, v.specialty)];
+    if !v.stats.is_empty() {
+        parts.push(v.stats.clone());
+    }
+    if !v.talent_u1.is_empty() {
+        let heading = if v.talent_name.is_empty() {
+            "**W-Engine Effect**".to_string()
+        } else {
+            format!("**{}**", v.talent_name)
+        };
+        let body = match &v.talent_u5 {
+            Some(u5) => format!("**U1:** {}\n\n**U5:** {}", trunc(&v.talent_u1, 1500), trunc(u5, 1500)),
+            None => trunc(&v.talent_u1, 3000),
+        };
+        parts.push(format!("\n{heading}\n{body}"));
+    }
+    if !v.lore.is_empty() {
+        parts.push(format!("\n*{}*", trunc(&v.lore, 350)));
+    }
+    let mut main = CreateEmbed::new()
+        .title(title)
+        .url(&v.url)
+        .description(parts.join("\n"))
+        .colour(colour)
+        .footer(CreateEmbedFooter::new("Zenless Zone Zero W-Engine · nanoka.cc"));
+    if let Some(i) = &v.icon { main = main.thumbnail(i); }
+    vec![main]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn budget_lengths_preserves_short_and_caps_total() {
+        assert_eq!(budget_lengths(&[100, 200, 300], 5000), vec![100, 200, 300]);
+        let caps = budget_lengths(&[2930, 76, 291, 2554, 958, 2172], 5000);
+        assert_eq!(caps[1], 76);
+        assert_eq!(caps[2], 291);
+        assert_eq!(caps[4], 958);
+        assert!(caps.iter().sum::<usize>() <= 5000);
+    }
 }

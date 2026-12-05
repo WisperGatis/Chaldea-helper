@@ -1,13 +1,20 @@
 mod atlas;
+mod bd2;
+mod bluearchive;
 mod commands;
 mod config;
 mod describe;
+mod genshin;
+mod hsr;
 mod nikke;
 mod notify;
 mod reset;
 mod search;
 mod sources;
 mod state;
+mod tierlist;
+mod wuwa;
+mod zzz;
 
 use anyhow::Result;
 use config::Config;
@@ -36,11 +43,33 @@ async fn main() -> Result<()> {
         tokio::spawn(refresh_servants(http.clone(), servants.clone()));
         let nikkes = Arc::new(RwLock::new(Vec::new()));
         tokio::spawn(refresh_nikkes(http.clone(), cfg.nikke_api.clone(), nikkes.clone()));
+        let students = Arc::new(RwLock::new(Vec::new()));
+        tokio::spawn(refresh_students(http.clone(), cfg.schaledb_url.clone(), students.clone()));
+        let zzz = Arc::new(RwLock::new(zzz::ZzzIndex::default()));
+        tokio::spawn(refresh_agents(http.clone(), cfg.zzz_api.clone(), zzz.clone()));
+        let bd2 = Arc::new(RwLock::new(Vec::new()));
+        tokio::spawn(refresh_bd2(http.clone(), cfg.bd2_api.clone(), bd2.clone()));
+        let genshin = Arc::new(RwLock::new(genshin::GenshinIndex::default()));
+        tokio::spawn(refresh_genshin(http.clone(), cfg.genshin_api.clone(), genshin.clone()));
+        let hsr = Arc::new(RwLock::new(hsr::HsrIndex::default()));
+        tokio::spawn(refresh_hsr(http.clone(), cfg.hsr_api.clone(), hsr.clone()));
+        let wuwa = Arc::new(RwLock::new(wuwa::WuwaIndex::default()));
+        tokio::spawn(refresh_wuwa(http.clone(), cfg.wuwa_api.clone(), wuwa.clone()));
         let handler = commands::Handler {
             http: http.clone(),
             servants,
             nikkes,
             nikke_api: cfg.nikke_api.clone(),
+            students,
+            zzz,
+            zzz_api: cfg.zzz_api.clone(),
+            bd2,
+            genshin,
+            genshin_api: cfg.genshin_api.clone(),
+            hsr,
+            hsr_api: cfg.hsr_api.clone(),
+            wuwa,
+            wuwa_api: cfg.wuwa_api.clone(),
         };
         let mut client = serenity::Client::builder(&cfg.token, serenity::all::GatewayIntents::empty())
             .event_handler(handler)
@@ -85,6 +114,108 @@ async fn refresh_nikkes(http: reqwest::Client, base: String, out: Arc<RwLock<Vec
             }
             Err(e) => {
                 warn!("nikke list load failed: {e:#}");
+                Duration::from_secs(600)
+            }
+        };
+        tokio::time::sleep(wait).await;
+    }
+}
+
+async fn refresh_students(http: reqwest::Client, base: String, out: Arc<RwLock<Vec<bluearchive::StudentEntry>>>) {
+    loop {
+        let wait = match bluearchive::fetch_list(&http, &base).await {
+            Ok(l) => {
+                info!("loaded {} blue archive students", l.len());
+                *out.write().unwrap() = l;
+                Duration::from_secs(6 * 3600)
+            }
+            Err(e) => {
+                warn!("blue archive student list load failed: {e:#}");
+                Duration::from_secs(600)
+            }
+        };
+        tokio::time::sleep(wait).await;
+    }
+}
+
+async fn refresh_agents(http: reqwest::Client, base: String, out: Arc<RwLock<zzz::ZzzIndex>>) {
+    loop {
+        let wait = match zzz::fetch_index(&http, &base).await {
+            Ok(idx) => {
+                info!("loaded {} zzz agents and {} w-engines (v{})", idx.agents.len(), idx.wengines.len(), idx.version);
+                *out.write().unwrap() = idx;
+                Duration::from_secs(6 * 3600)
+            }
+            Err(e) => {
+                warn!("zzz agent list load failed: {e:#}");
+                Duration::from_secs(600)
+            }
+        };
+        tokio::time::sleep(wait).await;
+    }
+}
+
+async fn refresh_bd2(http: reqwest::Client, base: String, out: Arc<RwLock<Vec<bd2::Bd2Entry>>>) {
+    loop {
+        let wait = match bd2::fetch_list(&http, &base).await {
+            Ok(l) => {
+                info!("loaded {} brown dust 2 characters", l.len());
+                *out.write().unwrap() = l;
+                Duration::from_secs(6 * 3600)
+            }
+            Err(e) => {
+                warn!("brown dust 2 list load failed: {e:#}");
+                Duration::from_secs(600)
+            }
+        };
+        tokio::time::sleep(wait).await;
+    }
+}
+
+async fn refresh_genshin(http: reqwest::Client, base: String, out: Arc<RwLock<genshin::GenshinIndex>>) {
+    loop {
+        let wait = match genshin::fetch_index(&http, &base).await {
+            Ok(idx) => {
+                info!("loaded {} genshin characters and {} weapons (v{})", idx.chars.len(), idx.weapons.len(), idx.version);
+                *out.write().unwrap() = idx;
+                Duration::from_secs(6 * 3600)
+            }
+            Err(e) => {
+                warn!("genshin list load failed: {e:#}");
+                Duration::from_secs(600)
+            }
+        };
+        tokio::time::sleep(wait).await;
+    }
+}
+
+async fn refresh_hsr(http: reqwest::Client, base: String, out: Arc<RwLock<hsr::HsrIndex>>) {
+    loop {
+        let wait = match hsr::fetch_index(&http, &base).await {
+            Ok(idx) => {
+                info!("loaded {} hsr characters and {} light cones (v{})", idx.chars.len(), idx.lightcones.len(), idx.version);
+                *out.write().unwrap() = idx;
+                Duration::from_secs(6 * 3600)
+            }
+            Err(e) => {
+                warn!("hsr list load failed: {e:#}");
+                Duration::from_secs(600)
+            }
+        };
+        tokio::time::sleep(wait).await;
+    }
+}
+
+async fn refresh_wuwa(http: reqwest::Client, base: String, out: Arc<RwLock<wuwa::WuwaIndex>>) {
+    loop {
+        let wait = match wuwa::fetch_index(&http, &base).await {
+            Ok(idx) => {
+                info!("loaded {} wuwa resonators and {} weapons (v{})", idx.chars.len(), idx.weapons.len(), idx.version);
+                *out.write().unwrap() = idx;
+                Duration::from_secs(6 * 3600)
+            }
+            Err(e) => {
+                warn!("wuwa list load failed: {e:#}");
                 Duration::from_secs(600)
             }
         };
