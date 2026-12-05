@@ -146,6 +146,50 @@ const LISTS: &[TierListInfo] = &[
         table: "```\nTier     | Roles Rated\n---------+----------------------------------------------\nT0–T0.5  | Apex (Damage, Hybrid, Support at A0)\nT1–T1.5  | Strong endgame performers & niche cores\nT2–T3    | Situational / high-awakening picks\n```",
         extra_links: "• [Prydwen NTE Tier List](https://www.prydwen.gg/neverness-to-everness/tier-list)\n• [Prydwen NTE Team Tier List](https://www.prydwen.gg/neverness-to-everness/team-tier-list)\n• [nanoka.cc NTE Database](https://nte.nanoka.cc/)",
     },
+    TierListInfo {
+        key: "limbus",
+        title: "Limbus Company — Identity & E.G.O Tier List (Prydwen)",
+        url: "https://www.prydwen.gg/limbus-company/tier-list",
+        source: "Prydwen.gg & Limbus Wiki",
+        colour: 0xB81D24,
+        image: "https://cdn.prydwen.gg/images/socials/social_limbus.jpg",
+        summary: "The reference **Limbus Company** Identity & E.G.O tier list by [Prydwen](https://www.prydwen.gg/limbus-company/tier-list), covering Refraction Railway, Mirror Dungeon and Story.",
+        table: "```\nTier  | Evaluation Focus\n------+-------------------------------------------------\nS     | Top clashers, status anchors (Sinking/Bleed/Burn)\nA     | Strong generalist & archetype core Identities\nB–C   | Situational / Support Passive bench units\n```",
+        extra_links: "• [Prydwen Limbus Tier List](https://www.prydwen.gg/limbus-company/tier-list)\n• [Prydwen E.G.O Tier List](https://www.prydwen.gg/limbus-company/ego-tier-list)\n• [Limbus Company Wiki (wiki.gg)](https://limbuscompany.wiki.gg/)",
+    },
+    TierListInfo {
+        key: "r1999",
+        title: "Reverse: 1999 — Arcanist Tier List (Prydwen)",
+        url: "https://www.prydwen.gg/re1999/tier-list",
+        source: "Prydwen.gg",
+        colour: 0xC89B3C,
+        image: "https://static.wikia.nocookie.net/reverse1999/images/2/2d/Druvis_III.png/revision/latest/scale-to-width-down/400",
+        summary: "The go-to **Reverse: 1999** tier list by [Prydwen](https://www.prydwen.gg/re1999/tier-list), including Euphoria upgrades and Psychube recommendations.",
+        table: "```\nTier   | Roles Rated\n-------+------------------------------------------------\nS+ / S | Top DPS, Support & Survival (Limbo / Mane's)\nA+ / A | Strong Afflatus / Follow-Up / Poison / Burn cores\nB–C    | Early-game carries & situational picks\n```",
+        extra_links: "• [Prydwen Reverse: 1999 Tier List](https://www.prydwen.gg/re1999/tier-list)\n• [Prydwen Psychube Cheat Sheet](https://www.prydwen.gg/re1999/guides/psychube-cheat-sheet)\n• [Reverse: 1999 Wiki](https://reverse1999.fandom.com/wiki/Reverse:_1999_Wiki)",
+    },
+    TierListInfo {
+        key: "pgr",
+        title: "Punishing: Gray Raven — Meta Teams & Tier List (Gray Ravens)",
+        url: "https://grayravens.com/wiki/PGR_Roadmap",
+        source: "Gray Ravens Wiki",
+        colour: 0xE63946,
+        image: "https://static.wikia.nocookie.net/punishing-gray-raven/images/b/b9/Alisa_-_Echo.png/revision/latest/scale-to-width-down/542",
+        summary: "The authoritative **Punishing: Gray Raven** resource by [Gray Ravens](https://grayravens.com/wiki/Characters), organized by Elemental Team (Physical, Fire, Ice, Lightning, Dark, Void) for War Zone & Phantom Pain Cage.",
+        table: "```\nElement  | Standard Team Structure\n---------+----------------------------------------------\nAll      | Attacker + Tank (Shred) + Amplifier (Buff)\nEndgame  | War Zone (wave clear) & Pain Cage (boss burst)\nNote     | PGR is team-based — latest S-Rank per role leads\n```",
+        extra_links: "• [Gray Ravens Characters & Builds](https://grayravens.com/wiki/Characters)\n• [Gray Ravens Global Roadmap](https://grayravens.com/wiki/PGR_Roadmap)\n• [PGR Fandom Wiki](https://punishing-gray-raven.fandom.com/wiki/Punishing:_Gray_Raven_Wiki)",
+    },
+    TierListInfo {
+        key: "umamusume",
+        title: "Umamusume: Pretty Derby — Tier List & Guides (GameTora / GameWith)",
+        url: "https://gametora.com/umamusume",
+        source: "GameTora & GameWith",
+        colour: 0xEE6DCB,
+        image: "https://static.dotgg.gg/umamusume/characters/special-week.v-001.webp",
+        summary: "Top **Umamusume: Pretty Derby** databases and Support Card / Champions Meeting tier lists.",
+        table: "```\nCategory        | What Matters Most\n----------------+---------------------------------------\nSupport Cards   | Speed / Stamina / Wit SSRs & Race Bonus\nChampions Meet  | Track distance, surface & unique skills\nTeam Trials     | Consistent skill activations & stats\n```",
+        extra_links: "• [GameTora Umamusume Database](https://gametora.com/umamusume)\n• [GameWith JP Support Tier List](https://gamewith.jp/uma-musume/article/show/260740)\n• [Umamusume DotGG](https://umamusume.dotgg.gg/)",
+    },
 ];
 
 pub fn embed_for(game: &str) -> Option<CreateEmbed> {
@@ -166,8 +210,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn all_twelve_games_have_tier_lists() {
-        for g in ["fgo", "nikke", "bluearchive", "zzz", "bd2", "genshin", "hsr", "wuwa", "arknights", "endfield", "azurlane", "nte"] {
+    fn all_sixteen_games_have_tier_lists() {
+        for g in [
+            "fgo", "nikke", "bluearchive", "zzz", "bd2", "genshin", "hsr", "wuwa",
+            "arknights", "endfield", "azurlane", "nte", "limbus", "r1999", "pgr", "umamusume",
+        ] {
             assert!(embed_for(g).is_some(), "missing tier list for {g}");
         }
     }
