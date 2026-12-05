@@ -46,7 +46,7 @@ cp .env.example .env   # then edit it
 | `BLACKMOD_VERSION_REGEX` | no | Regex, **first capture group** = version. Default matches `Version 2.x.x`. Check it against the real page! |
 | `CHECK_INTERVAL_HOURS` | no | Default `3` (decimals OK) |
 | `ATLAS_CHECK` | no | Default `true` |
-| `ENABLE_COMMANDS` | no | Default `true`. Enables `/servant`, `/nikke`, `/student`, `/agent`, `/bd2`, `/genshin`, `/hsr`, `/wuwa` (keeps a gateway connection open) |
+| `ENABLE_COMMANDS` | no | Default `true`. Enables `/servant`, `/nikke`, `/student`, `/agent`, `/bd2`, `/genshin`, `/hsr`, `/resonator` (keeps a gateway connection open) |
 | `NIKKE_CHECK` | no | Default `true` |
 | `NIKKE_API_URL` | no | Default `https://nikke-api.pages.dev` (data source for `/nikke`) |
 | `SCHALEDB_URL` | no | Default `https://schaledb.com` (data source for `/student`) |
@@ -54,7 +54,7 @@ cp .env.example .env   # then edit it
 | `BD2_API_URL` | no | Default `https://api.dotgg.gg` (data source for `/bd2`) |
 | `GENSHIN_API_URL` | no | Default `https://static.nanoka.cc` (data source for `/genshin`) |
 | `HSR_API_URL` | no | Default `https://static.nanoka.cc` (data source for `/hsr`) |
-| `WUWA_API_URL` | no | Default `https://static.nanoka.cc` (data source for `/wuwa`) |
+| `WUWA_API_URL` | no | Default `https://static.nanoka.cc` (data source for `/resonator`) |
 | `RESET_REMINDERS`, `RESET_GAMES`, `FGO_RESET_UTC`, `NIKKE_RESET_UTC`, `RESET_WARN_MINUTES` | no | See *Daily reset reminders* |
 | `PING_ROLE_ID` | no | Role to ping on update |
 | `STATE_PATH` | no | Default `state.json` |
@@ -102,7 +102,7 @@ Same idea for **Honkai: Star Rail**: start typing (`acheron`, `firefly`, `stelle
 
 Data and images come from [nanoka.cc](https://hsr.nanoka.cc) (unofficial, free, non-commercial; game content © HoYoverse / COGNOSPHERE). Point `HSR_API_URL` at a mirror to switch.
 
-## `/wuwa <name>`
+## `/resonator <name>`
 
 Same idea for **Wuthering Waves**: start typing (`changli`, `jinhsi`, `rover havoc`, `散華`…) and autocomplete lists matching Resonators. The reply shows the portrait, Attribute, Weapon, rarity, title/region, Normal Attack, Resonance Skill, Forte Circuit, Resonance Liberation, Intro Skill, Outro Skill and Inherent Skills with icons.
 

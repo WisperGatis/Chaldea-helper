@@ -1,4 +1,4 @@
-//! Slash commands (gateway): /servant, /nikke, /student, /agent, /bd2, /genshin, /hsr and /wuwa.
+//! Slash commands (gateway): /servant, /nikke, /student, /agent, /bd2, /genshin, /hsr and /resonator.
 use crate::atlas::{self, Ability, ServantEntry, ServantView};
 use crate::bd2::{self, Bd2Entry, Bd2View};
 use crate::bluearchive::{StudentEntry, StudentView};
@@ -82,14 +82,14 @@ impl EventHandler for Handler {
                     .required(true)
                     .set_autocomplete(true),
             );
-        let wuwa_cmd = CreateCommand::new("wuwa")
+        let resonator_cmd = CreateCommand::new("resonator")
             .description("Show a Wuthering Waves Resonator's skills and Forte (English)")
             .add_option(
                 CreateCommandOption::new(CommandOptionType::String, "name", "Resonator name, start typing to search")
                     .required(true)
                     .set_autocomplete(true),
             );
-        match Command::set_global_commands(&ctx.http, vec![cmd, nikke_cmd, student_cmd, agent_cmd, bd2_cmd, genshin_cmd, hsr_cmd, wuwa_cmd]).await {
+        match Command::set_global_commands(&ctx.http, vec![cmd, nikke_cmd, student_cmd, agent_cmd, bd2_cmd, genshin_cmd, hsr_cmd, resonator_cmd]).await {
             Ok(cmds) => {
                 let names: Vec<&str> = cmds.iter().map(|c| c.name.as_str()).collect();
                 info!("registered {} global commands: {}", names.len(), names.join(", "));
@@ -152,7 +152,7 @@ impl EventHandler for Handler {
                             .map(|c| (format!("{} — ★{} {} ({})", c.name, c.rarity, c.path, c.element), c.id.clone()))
                             .collect()
                     }
-                    "wuwa" => {
+                    "resonator" => {
                         let idx = self.wuwa.read().unwrap();
                         search(&idx.chars, &q, 25)
                             .into_iter()
@@ -175,7 +175,7 @@ impl EventHandler for Handler {
                     warn!("autocomplete failed: {e:#}");
                 }
             }
-            Interaction::Command(cmd) if matches!(cmd.data.name.as_str(), "servant" | "nikke" | "student" | "agent" | "bd2" | "genshin" | "hsr" | "wuwa") => {
+            Interaction::Command(cmd) if matches!(cmd.data.name.as_str(), "servant" | "nikke" | "student" | "agent" | "bd2" | "genshin" | "hsr" | "resonator") => {
                 let arg = cmd.data.options().iter().find_map(|o| match o.value {
                     ResolvedValue::String(s) => Some(s.to_string()),
                     _ => None,
@@ -190,7 +190,7 @@ impl EventHandler for Handler {
                     "bd2" => self.bd2(&arg),
                     "genshin" => self.genshin(&arg).await,
                     "hsr" => self.hsr(&arg).await,
-                    "wuwa" => self.wuwa(&arg).await,
+                    "resonator" => self.wuwa(&arg).await,
                     _ => self.servant(&arg).await,
                 };
                 let edit = match res {
