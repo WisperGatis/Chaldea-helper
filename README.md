@@ -143,10 +143,13 @@ Data and images come from [nanoka.cc](https://nte.nanoka.cc) (unofficial, free, 
 - **`/r1999 <name>`** — **Reverse: 1999** Arcanists (rarity, Afflatus, damage type, tags, Insights I–III and Incantations / Ultimate; data from `reverse1999.fandom.com`).
 - **`/pgr <name>`** — **Punishing: Gray Raven** Constructs (rank, class, element, faction, signature weapon, specialty & skills; data from `punishing-gray-raven.fandom.com`).
 - **`/uma <name>`** — **Umamusume: Pretty Derby** characters (portrait, catchphrase, VA, profile, bio & real-life racehorse record; data from `umamusume.dotgg.gg`).
+- **`/gfl2 <name>`** — **Girls' Frontline 2: Exilium** T-Dolls (rarity, class, weapon type, elements/weaknesses, stats, signature weapon & full skills; data from `gfl2.help`).
+- **`/e7 <name>`** — **Epic Seven** Heroes (rarity, element, class, zodiac, Lv.60 awakened stats, S1–S3 skills & Soulburn; data from Fribbels & `epic7db.com`).
+- **`/gbf <name>`** — **Granblue Fantasy** Characters (rarity, element, race, weapon specialties, max stats, Charge Attack, Active & Support skills with official art; data from `granblue.team`).
 
-## `/weapon <wuwa|genshin|hsr|zzz|endfield|azurlane|nte|limbus|r1999|pgr|uma> <name>`
+## `/weapon <wuwa|genshin|hsr|zzz|endfield|azurlane|nte|limbus|r1999|pgr|uma|gfl2|e7|gbf> <name>`
 
-Weapon, Light Cone, W-Engine, Arc, E.G.O, Psychube, Support Card and Equipment lookup separated by game (all with autocomplete, max-level stats, passives and icons):
+Weapon, Light Cone, W-Engine, Arc, E.G.O, Psychube, Artifact, Support Card and Equipment lookup separated by game (all with autocomplete, max-level stats, passives and icons):
 - `/weapon wuwa <name>` — Wuthering Waves weapons (Lv.90 stats, R1 → R5)
 - `/weapon genshin <name>` — Genshin Impact weapons (Lv.90 stats, R1 & R5)
 - `/weapon hsr <name>` — Honkai: Star Rail Light Cones (Lv.80 HP/ATK/DEF, S1 → S5)
@@ -158,10 +161,13 @@ Weapon, Light Cone, W-Engine, Arc, E.G.O, Psychube, Support Card and Equipment l
 - `/weapon r1999 <name>` — Reverse: 1999 Psychubes (Lv.60 stats, special stat, Amplification Lv.1 & Lv.5)
 - `/weapon pgr <name>` — Punishing: Gray Raven 6★ Weapons (ATK/CRIT, passive & lore)
 - `/weapon uma <name>` — Umamusume Support Cards (SSR/SR/R, type, event skills & hint skills)
+- `/weapon gfl2 <name>` — Girls' Frontline 2 Weapons (ATK, substat, trait & Calib. 1 → 6 effect)
+- `/weapon e7 <name>` — Epic Seven Artifacts (class restriction, max Lv.30 stats & max-level effect)
+- `/weapon gbf <name>` — Granblue Fantasy Weapons (element, weapon type, max stats & weapon skills)
 
 ## `/tier-list <game>`
 
-Shows a summary card with a clickable link, mode/tier overview table, extra resources and banner image pointing to the most reputable community tier list for all 16 supported games (FGO, NIKKE, Blue Archive, ZZZ, Brown Dust 2, Genshin Impact, HSR, Wuthering Waves, Arknights, Arknights: Endfield, Azur Lane, Neverness to Everness, Limbus Company, Reverse: 1999, Punishing: Gray Raven, Umamusume).
+Shows a summary card with a clickable link, mode/tier overview table, extra resources and banner image pointing to the most reputable community tier list for all 19 supported games (FGO, NIKKE, Blue Archive, ZZZ, Brown Dust 2, Genshin Impact, HSR, Wuthering Waves, Arknights, Arknights: Endfield, Azur Lane, Neverness to Everness, Limbus Company, Reverse: 1999, Punishing: Gray Raven, Umamusume, Girls' Frontline 2, Epic Seven, Granblue Fantasy).
 
 ## Requirements
 

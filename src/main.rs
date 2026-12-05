@@ -6,8 +6,11 @@ mod bluearchive;
 mod commands;
 mod config;
 mod describe;
+mod e7;
 mod endfield;
+mod gbf;
 mod genshin;
+mod gfl2;
 mod hsr;
 mod limbus;
 mod nikke;
@@ -79,6 +82,12 @@ async fn main() -> Result<()> {
         tokio::spawn(refresh_pgr(http.clone(), cfg.pgr_api.clone(), pgr.clone()));
         let uma = Arc::new(RwLock::new(umamusume::UmaIndex::default()));
         tokio::spawn(refresh_uma(http.clone(), cfg.uma_api.clone(), uma.clone()));
+        let gfl2 = Arc::new(RwLock::new(gfl2::Gfl2Index::default()));
+        tokio::spawn(refresh_gfl2(http.clone(), cfg.gfl2_api.clone(), gfl2.clone()));
+        let e7 = Arc::new(RwLock::new(e7::E7Index::default()));
+        tokio::spawn(refresh_e7(http.clone(), e7.clone()));
+        let gbf = Arc::new(RwLock::new(gbf::GbfIndex::default()));
+        tokio::spawn(refresh_gbf(http.clone(), cfg.gbf_api.clone(), gbf.clone()));
         let handler = commands::Handler {
             http: http.clone(),
             servants,
@@ -106,6 +115,12 @@ async fn main() -> Result<()> {
             pgr,
             pgr_api: cfg.pgr_api.clone(),
             uma,
+            gfl2,
+            gfl2_api: cfg.gfl2_api.clone(),
+            e7,
+            e7_api: cfg.e7_api.clone(),
+            gbf,
+            gbf_api: cfg.gbf_api.clone(),
         };
         let mut client = serenity::Client::builder(&cfg.token, serenity::all::GatewayIntents::empty())
             .event_handler(handler)
@@ -393,6 +408,57 @@ async fn refresh_uma(http: reqwest::Client, base: String, out: Arc<RwLock<umamus
             }
             Err(e) => {
                 warn!("umamusume list load failed: {e:#}");
+                Duration::from_secs(600)
+            }
+        };
+        tokio::time::sleep(wait).await;
+    }
+}
+
+async fn refresh_gfl2(http: reqwest::Client, base: String, out: Arc<RwLock<gfl2::Gfl2Index>>) {
+    loop {
+        let wait = match gfl2::fetch_index(&http, &base).await {
+            Ok(idx) => {
+                info!("loaded {} gfl2 dolls and {} weapons", idx.dolls.len(), idx.weapons.len());
+                *out.write().unwrap() = idx;
+                Duration::from_secs(12 * 3600)
+            }
+            Err(e) => {
+                warn!("gfl2 list load failed: {e:#}");
+                Duration::from_secs(600)
+            }
+        };
+        tokio::time::sleep(wait).await;
+    }
+}
+
+async fn refresh_e7(http: reqwest::Client, out: Arc<RwLock<e7::E7Index>>) {
+    loop {
+        let wait = match e7::fetch_index(&http).await {
+            Ok(idx) => {
+                info!("loaded {} epic seven heroes and {} artifacts", idx.heroes.len(), idx.artifacts.len());
+                *out.write().unwrap() = idx;
+                Duration::from_secs(12 * 3600)
+            }
+            Err(e) => {
+                warn!("epic seven list load failed: {e:#}");
+                Duration::from_secs(600)
+            }
+        };
+        tokio::time::sleep(wait).await;
+    }
+}
+
+async fn refresh_gbf(http: reqwest::Client, base: String, out: Arc<RwLock<gbf::GbfIndex>>) {
+    loop {
+        let wait = match gbf::fetch_seed_index(&http, &base).await {
+            Ok(idx) => {
+                info!("loaded {} gbf seed chars and {} seed weapons", idx.chars.len(), idx.weapons.len());
+                *out.write().unwrap() = idx;
+                Duration::from_secs(12 * 3600)
+            }
+            Err(e) => {
+                warn!("gbf seed load failed: {e:#}");
                 Duration::from_secs(600)
             }
         };

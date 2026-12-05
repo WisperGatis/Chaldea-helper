@@ -1,11 +1,14 @@
-//! Slash commands (gateway): /servant, /nikke, /student, /agent, /bd2, /genshin, /hsr, /resonator, /arknights, /endfield, /azurlane, /nte, /limbus, /r1999, /pgr, /uma, /weapon and /tier-list.
+//! Slash commands (gateway): /servant, /nikke, /student, /agent, /bd2, /genshin, /hsr, /resonator, /arknights, /endfield, /azurlane, /nte, /limbus, /r1999, /pgr, /uma, /gfl2, /e7, /gbf, /weapon and /tier-list.
 use crate::arknights::{ArknightsEntry, ArknightsView};
 use crate::atlas::{self, Ability, ServantEntry, ServantView};
 use crate::azurlane::{AzurLaneIndex, EquipView, ShipView};
 use crate::bd2::{self, Bd2Entry, Bd2View};
 use crate::bluearchive::{StudentEntry, StudentView};
+use crate::e7::{self, ArtifactView as E7ArtifactView, E7Index, HeroView as E7HeroView};
 use crate::endfield::{EndfieldCharView, EndfieldIndex, EndfieldWeaponView};
+use crate::gbf::{self, CharView as GbfCharView, GbfIndex, WeaponView as GbfWeaponView};
 use crate::genshin::{self, GenshinIndex, GenshinView, GenshinWeaponView};
+use crate::gfl2::{self, DollView as Gfl2DollView, Gfl2Index, WeaponView as Gfl2WeaponView};
 use crate::hsr::{self, HsrIndex, HsrView, LightConeView};
 use crate::limbus::{self, EgoView, IdentityView, LimbusIndex};
 use crate::nikke::{self, NikkeEntry, NikkeView};
@@ -48,6 +51,12 @@ pub struct Handler {
     pub pgr: Arc<RwLock<PgrIndex>>,
     pub pgr_api: String,
     pub uma: Arc<RwLock<UmaIndex>>,
+    pub gfl2: Arc<RwLock<Gfl2Index>>,
+    pub gfl2_api: String,
+    pub e7: Arc<RwLock<E7Index>>,
+    pub e7_api: String,
+    pub gbf: Arc<RwLock<GbfIndex>>,
+    pub gbf_api: String,
 }
 
 #[async_trait]
@@ -166,8 +175,29 @@ impl EventHandler for Handler {
                     .required(true)
                     .set_autocomplete(true),
             );
+        let gfl2_cmd = CreateCommand::new("gfl2")
+            .description("Show a Girls' Frontline 2: Exilium T-Doll's stats and skills (English)")
+            .add_option(
+                CreateCommandOption::new(CommandOptionType::String, "name", "T-Doll name, start typing to search")
+                    .required(true)
+                    .set_autocomplete(true),
+            );
+        let e7_cmd = CreateCommand::new("e7")
+            .description("Show an Epic Seven Hero's stats, skills and Soulburn (English)")
+            .add_option(
+                CreateCommandOption::new(CommandOptionType::String, "name", "Hero name, start typing to search")
+                    .required(true)
+                    .set_autocomplete(true),
+            );
+        let gbf_cmd = CreateCommand::new("gbf")
+            .description("Show a Granblue Fantasy character's Charge Attack, skills and stats (English)")
+            .add_option(
+                CreateCommandOption::new(CommandOptionType::String, "name", "Character name, start typing to search")
+                    .required(true)
+                    .set_autocomplete(true),
+            );
         let weapon_cmd = CreateCommand::new("weapon")
-            .description("Show a weapon, Light Cone, W-Engine, Arc, E.G.O, Psychube or Support Card")
+            .description("Show a weapon, Light Cone, W-Engine, Arc, E.G.O, Psychube, Artifact or Support Card")
             .add_option(
                 CreateCommandOption::new(CommandOptionType::SubCommand, "wuwa", "Wuthering Waves weapon (R1 → R5)")
                     .add_sub_option(
@@ -255,6 +285,30 @@ impl EventHandler for Handler {
                             .required(true)
                             .set_autocomplete(true),
                     ),
+            )
+            .add_option(
+                CreateCommandOption::new(CommandOptionType::SubCommand, "gfl2", "Girls' Frontline 2 weapon (trait & effect)")
+                    .add_sub_option(
+                        CreateCommandOption::new(CommandOptionType::String, "name", "Weapon name, start typing to search")
+                            .required(true)
+                            .set_autocomplete(true),
+                    ),
+            )
+            .add_option(
+                CreateCommandOption::new(CommandOptionType::SubCommand, "e7", "Epic Seven Artifact (max stats & effect)")
+                    .add_sub_option(
+                        CreateCommandOption::new(CommandOptionType::String, "name", "Artifact name, start typing to search")
+                            .required(true)
+                            .set_autocomplete(true),
+                    ),
+            )
+            .add_option(
+                CreateCommandOption::new(CommandOptionType::SubCommand, "gbf", "Granblue Fantasy weapon (stats & skills)")
+                    .add_sub_option(
+                        CreateCommandOption::new(CommandOptionType::String, "name", "Weapon name, start typing to search")
+                            .required(true)
+                            .set_autocomplete(true),
+                    ),
             );
         let tierlist_cmd = CreateCommand::new("tier-list")
             .description("Link and overview of the most reputable tier list for a supported gacha")
@@ -276,14 +330,17 @@ impl EventHandler for Handler {
                     .add_string_choice("Limbus Company", "limbus")
                     .add_string_choice("Reverse: 1999", "r1999")
                     .add_string_choice("Punishing: Gray Raven (PGR)", "pgr")
-                    .add_string_choice("Umamusume: Pretty Derby", "umamusume"),
+                    .add_string_choice("Umamusume: Pretty Derby", "umamusume")
+                    .add_string_choice("Girls' Frontline 2: Exilium (GFL2)", "gfl2")
+                    .add_string_choice("Epic Seven (E7)", "e7")
+                    .add_string_choice("Granblue Fantasy (GBF)", "gbf"),
             );
         match Command::set_global_commands(
             &ctx.http,
             vec![
                 cmd, nikke_cmd, student_cmd, agent_cmd, bd2_cmd, genshin_cmd, hsr_cmd, resonator_cmd,
                 arknights_cmd, endfield_cmd, azurlane_cmd, nte_cmd, limbus_cmd, r1999_cmd, pgr_cmd,
-                uma_cmd, weapon_cmd, tierlist_cmd,
+                uma_cmd, gfl2_cmd, e7_cmd, gbf_cmd, weapon_cmd, tierlist_cmd,
             ],
         )
         .await
@@ -423,6 +480,39 @@ impl EventHandler for Handler {
                             })
                             .collect()
                     }
+                    "gfl2" => {
+                        let idx = self.gfl2.read().unwrap();
+                        search(&idx.dolls, &q, 25)
+                            .into_iter()
+                            .map(|d| (d.choice_label(), d.name.clone()))
+                            .collect()
+                    }
+                    "e7" => {
+                        let idx = self.e7.read().unwrap();
+                        search(&idx.heroes, &q, 25)
+                            .into_iter()
+                            .map(|h| (h.choice_label(), h.slug.clone()))
+                            .collect()
+                    }
+                    "gbf" => {
+                        let trimmed = q.trim();
+                        if trimmed.chars().count() >= 2 {
+                            gbf::search_characters(&self.http, &self.gbf_api, trimmed)
+                                .await
+                                .unwrap_or_default()
+                                .into_iter()
+                                .take(25)
+                                .map(|c| (c.choice_label(), c.granblue_id))
+                                .collect()
+                        } else {
+                            let idx = self.gbf.read().unwrap();
+                            idx.chars
+                                .iter()
+                                .take(25)
+                                .map(|c| (c.choice_label(), c.granblue_id.clone()))
+                                .collect()
+                        }
+                    }
                     "weapon" => {
                         let sub = ac.data.options.first().map(|o| o.name.as_str()).unwrap_or("");
                         match sub {
@@ -510,6 +600,39 @@ impl EventHandler for Handler {
                                     .map(|s| (format!("{} — {} {}", s.name, s.rarity, s.card_type), s.id.clone()))
                                     .collect()
                             }
+                            "gfl2" => {
+                                let idx = self.gfl2.read().unwrap();
+                                search(&idx.weapons, &q, 25)
+                                    .into_iter()
+                                    .map(|w| (w.choice_label(), w.name.clone()))
+                                    .collect()
+                            }
+                            "e7" => {
+                                let idx = self.e7.read().unwrap();
+                                search(&idx.artifacts, &q, 25)
+                                    .into_iter()
+                                    .map(|a| (a.choice_label(), a.slug.clone()))
+                                    .collect()
+                            }
+                            "gbf" => {
+                                let trimmed = q.trim();
+                                if trimmed.chars().count() >= 2 {
+                                    gbf::search_weapons(&self.http, &self.gbf_api, trimmed)
+                                        .await
+                                        .unwrap_or_default()
+                                        .into_iter()
+                                        .take(25)
+                                        .map(|w| (w.choice_label(), w.granblue_id))
+                                        .collect()
+                                } else {
+                                    let idx = self.gbf.read().unwrap();
+                                    idx.weapons
+                                        .iter()
+                                        .take(25)
+                                        .map(|w| (w.choice_label(), w.granblue_id.clone()))
+                                        .collect()
+                                }
+                            }
                             _ => Vec::new(),
                         }
                     }
@@ -529,7 +652,7 @@ impl EventHandler for Handler {
                     warn!("autocomplete failed: {e:#}");
                 }
             }
-            Interaction::Command(cmd) if matches!(cmd.data.name.as_str(), "servant" | "nikke" | "student" | "agent" | "bd2" | "genshin" | "hsr" | "resonator" | "arknights" | "endfield" | "azurlane" | "nte" | "limbus" | "r1999" | "pgr" | "uma" | "weapon" | "tier-list") => {
+            Interaction::Command(cmd) if matches!(cmd.data.name.as_str(), "servant" | "nikke" | "student" | "agent" | "bd2" | "genshin" | "hsr" | "resonator" | "arknights" | "endfield" | "azurlane" | "nte" | "limbus" | "r1999" | "pgr" | "uma" | "gfl2" | "e7" | "gbf" | "weapon" | "tier-list") => {
                 let resolved = cmd.data.options();
                 let (subcmd, arg) = match resolved.first() {
                     Some(ResolvedOption { name, value: ResolvedValue::SubCommand(sub_opts), .. }) => {
@@ -572,6 +695,9 @@ impl EventHandler for Handler {
                     "r1999" => self.r1999_char(&arg).await,
                     "pgr" => self.pgr_char(&arg).await,
                     "uma" => self.uma_char(&arg),
+                    "gfl2" => self.gfl2_doll(&arg).await,
+                    "e7" => self.e7_hero(&arg).await,
+                    "gbf" => self.gbf_char(&arg).await,
                     "weapon" => match subcmd.unwrap_or("") {
                         "wuwa" => self.wuwa_weapon(&arg).await,
                         "genshin" => self.genshin_weapon(&arg).await,
@@ -584,6 +710,9 @@ impl EventHandler for Handler {
                         "r1999" => self.r1999_psychube(&arg).await,
                         "pgr" => self.pgr_weapon(&arg).await,
                         "uma" => self.uma_support(&arg),
+                        "gfl2" => self.gfl2_weapon(&arg),
+                        "e7" => self.e7_artifact(&arg).await,
+                        "gbf" => self.gbf_weapon(&arg).await,
                         other => Err(format!("Unknown weapon game `{other}`.")),
                     },
                     "tier-list" => match tierlist::embed_for(&arg) {
@@ -606,6 +735,144 @@ impl EventHandler for Handler {
 }
 
 impl Handler {
+    async fn gfl2_doll(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
+        let entry = {
+            let idx = self.gfl2.read().unwrap();
+            if idx.dolls.is_empty() {
+                return Err("Girls' Frontline 2 database is still loading, try again in a moment (╥﹏╥)".into());
+            }
+            idx.dolls
+                .iter()
+                .find(|d| d.name.eq_ignore_ascii_case(arg))
+                .or_else(|| search(&idx.dolls, arg, 1).first().copied())
+                .cloned()
+        };
+        let Some(entry) = entry else {
+            return Err(format!("No Girls' Frontline 2 T-Doll found for `{arg}` (≧﹏≦)"));
+        };
+        match gfl2::fetch_doll(&self.http, &self.gfl2_api, &entry).await {
+            Ok(v) => Ok(gfl2_doll_embeds(&v)),
+            Err(e) => {
+                warn!("gfl2 doll fetch failed: {e:#}");
+                Err("gfl2.help didn't answer, try again in a moment (╥﹏╥)".into())
+            }
+        }
+    }
+
+    fn gfl2_weapon(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
+        let idx = self.gfl2.read().unwrap();
+        if idx.weapons.is_empty() {
+            return Err("Girls' Frontline 2 database is still loading, try again in a moment (╥﹏╥)".into());
+        }
+        let found = idx
+            .weapons
+            .iter()
+            .find(|w| w.name.eq_ignore_ascii_case(arg))
+            .or_else(|| search(&idx.weapons, arg, 1).first().copied());
+        match found {
+            Some(w) => Ok(gfl2_weapon_embeds(&gfl2::weapon_view(&self.gfl2_api, w))),
+            None => Err(format!("No Girls' Frontline 2 weapon found for `{arg}` (≧﹏≦)")),
+        }
+    }
+
+    async fn e7_hero(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
+        let entry = {
+            let idx = self.e7.read().unwrap();
+            if idx.heroes.is_empty() {
+                return Err("Epic Seven database is still loading, try again in a moment (╥﹏╥)".into());
+            }
+            idx.heroes
+                .iter()
+                .find(|h| h.slug.eq_ignore_ascii_case(arg) || h.name.eq_ignore_ascii_case(arg))
+                .or_else(|| search(&idx.heroes, arg, 1).first().copied())
+                .cloned()
+        };
+        let Some(entry) = entry else {
+            return Err(format!("No Epic Seven hero found for `{arg}` (≧﹏≦)"));
+        };
+        match e7::fetch_hero(&self.http, &self.e7_api, &entry).await {
+            Ok(v) => Ok(e7_hero_embeds(&v)),
+            Err(e) => {
+                warn!("e7 hero fetch failed: {e:#}");
+                Err("Epic7DB didn't answer, try again in a moment (╥﹏╥)".into())
+            }
+        }
+    }
+
+    async fn e7_artifact(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
+        let entry = {
+            let idx = self.e7.read().unwrap();
+            if idx.artifacts.is_empty() {
+                return Err("Epic Seven database is still loading, try again in a moment (╥﹏╥)".into());
+            }
+            idx.artifacts
+                .iter()
+                .find(|a| a.slug.eq_ignore_ascii_case(arg) || a.name.eq_ignore_ascii_case(arg))
+                .or_else(|| search(&idx.artifacts, arg, 1).first().copied())
+                .cloned()
+        };
+        let Some(entry) = entry else {
+            return Err(format!("No Epic Seven artifact found for `{arg}` (≧﹏≦)"));
+        };
+        match e7::fetch_artifact(&self.http, &self.e7_api, &entry).await {
+            Ok(v) => Ok(e7_artifact_embeds(&v)),
+            Err(e) => {
+                warn!("e7 artifact fetch failed: {e:#}");
+                Err("Epic7DB didn't answer, try again in a moment (╥﹏╥)".into())
+            }
+        }
+    }
+
+    async fn gbf_char(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
+        let trimmed = arg.trim();
+        let gid = if trimmed.chars().all(|c| c.is_ascii_digit()) && trimmed.len() >= 8 {
+            trimmed.to_string()
+        } else {
+            match gbf::search_characters(&self.http, &self.gbf_api, trimmed).await {
+                Ok(hits) => match hits.first() {
+                    Some(h) => h.granblue_id.clone(),
+                    None => return Err(format!("No Granblue Fantasy character found for `{arg}` (≧﹏≦)")),
+                },
+                Err(e) => {
+                    warn!("gbf character search failed: {e:#}");
+                    return Err("Granblue.team API didn't answer, try again in a moment (╥﹏╥)".into());
+                }
+            }
+        };
+        match gbf::fetch_character(&self.http, &self.gbf_api, &gid).await {
+            Ok(v) => Ok(gbf_char_embeds(&v)),
+            Err(e) => {
+                warn!("gbf character fetch failed: {e:#}");
+                Err("Granblue.team API didn't answer, try again in a moment (╥﹏╥)".into())
+            }
+        }
+    }
+
+    async fn gbf_weapon(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
+        let trimmed = arg.trim();
+        let gid = if trimmed.chars().all(|c| c.is_ascii_digit()) && trimmed.len() >= 8 {
+            trimmed.to_string()
+        } else {
+            match gbf::search_weapons(&self.http, &self.gbf_api, trimmed).await {
+                Ok(hits) => match hits.first() {
+                    Some(h) => h.granblue_id.clone(),
+                    None => return Err(format!("No Granblue Fantasy weapon found for `{arg}` (≧﹏≦)")),
+                },
+                Err(e) => {
+                    warn!("gbf weapon search failed: {e:#}");
+                    return Err("Granblue.team API didn't answer, try again in a moment (╥﹏╥)".into());
+                }
+            }
+        };
+        match gbf::fetch_weapon(&self.http, &self.gbf_api, &gid).await {
+            Ok(v) => Ok(gbf_weapon_embeds(&v)),
+            Err(e) => {
+                warn!("gbf weapon fetch failed: {e:#}");
+                Err("Granblue.team API didn't answer, try again in a moment (╥﹏╥)".into())
+            }
+        }
+    }
+
     async fn limbus_id(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
         let title = {
             let idx = self.limbus.read().unwrap();
@@ -2378,6 +2645,214 @@ fn uma_support_embeds(v: &UmaSupportView) -> Vec<CreateEmbed> {
         .colour(colour)
         .thumbnail(&v.image)
         .footer(CreateEmbedFooter::new("Umamusume Support Card · umamusume.dotgg.gg"));
+    vec![main]
+}
+
+fn gfl2_doll_embeds(v: &Gfl2DollView) -> Vec<CreateEmbed> {
+    let rarity = if v.elite { "★★★★★ Elite" } else { "★★★★ Standard" };
+    let mut lines = vec![format!("**{rarity}** · {} · {}", v.class, v.weapon_type)];
+    if !v.attributes.is_empty() {
+        lines.push(format!("Damage: {}", v.attributes));
+    }
+    if !v.weaknesses.is_empty() {
+        lines.push(format!("Weakness: {}", v.weaknesses));
+    }
+    if !v.stats.is_empty() {
+        lines.push(format!("\n{}", v.stats));
+    }
+    if let Some(sig) = &v.signature_weapon {
+        lines.push(format!("Signature Weapon: **{sig}**"));
+    }
+
+    let main = CreateEmbed::new()
+        .title(&v.name)
+        .url(&v.url)
+        .description(lines.join("\n"))
+        .colour(v.colour)
+        .thumbnail(&v.portrait)
+        .footer(CreateEmbedFooter::new("Girls' Frontline 2: Exilium · gfl2.help"));
+
+    let mut embeds = vec![main];
+    if !v.skills.is_empty() {
+        let raw_lens: Vec<usize> = v.skills.iter().map(|s| s.description.len()).collect();
+        let caps = budget_lengths(&raw_lens, 3600);
+        let mut sk_embed = CreateEmbed::new()
+            .title(format!("{} — Skills", v.name))
+            .colour(v.colour);
+        for (sk, cap) in v.skills.iter().zip(caps) {
+            let mut heading = sk.title.clone();
+            if !sk.caption.is_empty() {
+                heading.push_str(&format!(" ({})", sk.caption));
+            }
+            let mut body = String::new();
+            if !sk.meta.is_empty() {
+                body.push_str(&format!("*{}*\n", sk.meta));
+            }
+            body.push_str(&trunc(&sk.description, cap.min(950)));
+            sk_embed = sk_embed.field(trunc(&heading, 250), trunc(&body, 1020), false);
+        }
+        embeds.push(sk_embed);
+    }
+    embeds
+}
+
+fn gfl2_weapon_embeds(v: &Gfl2WeaponView) -> Vec<CreateEmbed> {
+    let rarity = if v.elite { "★★★★★ Elite" } else { "★★★★ Standard" };
+    let mut lines = vec![format!("**{rarity}** · {}", v.class)];
+    let mut stat_parts = Vec::new();
+    if !v.atk.is_empty() { stat_parts.push(format!("ATK **{}**", v.atk)); }
+    if !v.substat.is_empty() { stat_parts.push(v.substat.clone()); }
+    if !stat_parts.is_empty() {
+        lines.push(stat_parts.join(" · "));
+    }
+    if !v.signature_name.is_empty() {
+        lines.push(format!("Signature of: **{}**", v.signature_name));
+    }
+    if !v.source.is_empty() {
+        lines.push(format!("Source: {}", v.source));
+    }
+    if !v.trait_text.is_empty() {
+        lines.push(format!("\n**Trait**\n{}", trunc(&v.trait_text, 900)));
+    }
+    if !v.effect.is_empty() {
+        lines.push(format!("\n**Effect (Calib. 1 → 6)**\n{}", trunc(&v.effect, 1800)));
+    }
+    let mut main = CreateEmbed::new()
+        .title(&v.name)
+        .url(&v.url)
+        .description(lines.join("\n"))
+        .colour(v.colour)
+        .footer(CreateEmbedFooter::new("Girls' Frontline 2 Weapon · gfl2.help"));
+    if let Some(icon) = &v.icon {
+        main = main.thumbnail(icon);
+    }
+    vec![main]
+}
+
+fn e7_hero_embeds(v: &E7HeroView) -> Vec<CreateEmbed> {
+    let stars = "★".repeat(v.rarity as usize);
+    let mut lines = vec![format!("**{stars}** · {} · {} · {}", v.attribute, v.role, v.zodiac)];
+    if !v.stats.is_empty() {
+        lines.push(format!("\n**Lv.60 Awakened Stats**\n{}", v.stats));
+    }
+    let main = CreateEmbed::new()
+        .title(&v.name)
+        .url(&v.url)
+        .description(lines.join("\n"))
+        .colour(v.colour)
+        .thumbnail(&v.portrait)
+        .footer(CreateEmbedFooter::new("Epic Seven · Fribbels & Epic7DB"));
+
+    let mut embeds = vec![main];
+    if !v.skills.is_empty() {
+        let raw_lens: Vec<usize> = v.skills.iter().map(|s| s.description.len()).collect();
+        let caps = budget_lengths(&raw_lens, 3600);
+        let mut sk_embed = CreateEmbed::new()
+            .title(format!("{} — Skills", v.name))
+            .colour(v.colour);
+        for (i, (sk, cap)) in v.skills.iter().zip(caps).enumerate() {
+            let heading = format!("S{} · {}", i + 1, sk.name);
+            let mut body = String::new();
+            if !sk.meta.is_empty() {
+                body.push_str(&format!("*{}*\n", sk.meta));
+            }
+            body.push_str(&trunc(&sk.description, cap.min(850)));
+            if let Some(sb) = &sk.soulburn {
+                body.push_str(&format!("\n**Soulburn:** {}", trunc(sb, 200)));
+            }
+            sk_embed = sk_embed.field(trunc(&heading, 250), trunc(&body, 1020), false);
+        }
+        embeds.push(sk_embed);
+    }
+    embeds
+}
+
+fn e7_artifact_embeds(v: &E7ArtifactView) -> Vec<CreateEmbed> {
+    let stars = "★".repeat(v.rarity as usize);
+    let mut lines = vec![format!("**{stars}** · {}", v.role)];
+    if !v.stats.is_empty() {
+        lines.push(v.stats.clone());
+    }
+    if !v.effect.is_empty() {
+        lines.push(format!("\n**Max Level Effect**\n{}", trunc(&v.effect, 1800)));
+    }
+    let main = CreateEmbed::new()
+        .title(&v.name)
+        .url(&v.url)
+        .description(lines.join("\n"))
+        .colour(v.colour)
+        .thumbnail(&v.icon)
+        .footer(CreateEmbedFooter::new("Epic Seven Artifact · CeciliaBot & Epic7DB"));
+    vec![main]
+}
+
+fn gbf_char_embeds(v: &GbfCharView) -> Vec<CreateEmbed> {
+    let mut header = format!("**{}** · {}", v.rarity, v.element);
+    if !v.subtitle.is_empty() {
+        header.push_str(&format!(" · {}", v.subtitle));
+    }
+    let mut lines = vec![header];
+    let mut meta = Vec::new();
+    if !v.races.is_empty() { meta.push(format!("Race: {}", v.races)); }
+    if !v.proficiencies.is_empty() { meta.push(format!("Specialty: {}", v.proficiencies)); }
+    if !meta.is_empty() {
+        lines.push(meta.join(" · "));
+    }
+    if !v.stats.is_empty() {
+        lines.push(format!("Max Stats: {}", v.stats));
+    }
+
+    let main = CreateEmbed::new()
+        .title(&v.name)
+        .url(&v.url)
+        .description(lines.join("\n"))
+        .colour(v.colour)
+        .image(&v.portrait)
+        .footer(CreateEmbedFooter::new(format!("Granblue Fantasy · ID {} · granblue.team", v.granblue_id)));
+
+    let mut embeds = vec![main];
+    if !v.skills.is_empty() {
+        let raw_lens: Vec<usize> = v.skills.iter().map(|s| s.description.len()).collect();
+        let caps = budget_lengths(&raw_lens, 3600);
+        let mut sk_embed = CreateEmbed::new()
+            .title(format!("{} — Skills", v.name))
+            .colour(v.colour);
+        for (sk, cap) in v.skills.iter().zip(caps).take(10) {
+            let heading = if sk.name.is_empty() {
+                sk.kind.clone()
+            } else {
+                format!("{} · {}", sk.kind, sk.name)
+            };
+            sk_embed = sk_embed.field(
+                trunc(&heading, 250),
+                trunc(&sk.description, cap.min(950)),
+                false,
+            );
+        }
+        embeds.push(sk_embed);
+    }
+    embeds
+}
+
+fn gbf_weapon_embeds(v: &GbfWeaponView) -> Vec<CreateEmbed> {
+    let mut header = format!("**{}** · {} · {}", v.rarity, v.element, v.proficiency);
+    if !v.series.is_empty() {
+        header.push_str(&format!(" · {}", v.series));
+    }
+    let mut lines = vec![header];
+    if !v.stats.is_empty() {
+        lines.push(v.stats.clone());
+    }
+    let mut main = CreateEmbed::new()
+        .title(&v.name)
+        .url(&v.url)
+        .description(lines.join("\n"))
+        .colour(v.colour)
+        .thumbnail(&v.image)
+        .footer(CreateEmbedFooter::new(format!("Granblue Fantasy Weapon · ID {} · granblue.team", v.granblue_id)));
+    for (sk_name, sk_desc) in v.skills.iter().take(6) {
+        main = main.field(trunc(sk_name, 250), trunc(sk_desc, 950), false);
+    }
     vec![main]
 }
 

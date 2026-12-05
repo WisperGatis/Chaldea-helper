@@ -190,6 +190,39 @@ const LISTS: &[TierListInfo] = &[
         table: "```\nCategory        | What Matters Most\n----------------+---------------------------------------\nSupport Cards   | Speed / Stamina / Wit SSRs & Race Bonus\nChampions Meet  | Track distance, surface & unique skills\nTeam Trials     | Consistent skill activations & stats\n```",
         extra_links: "• [GameTora Umamusume Database](https://gametora.com/umamusume)\n• [GameWith JP Support Tier List](https://gamewith.jp/uma-musume/article/show/260740)\n• [Umamusume DotGG](https://umamusume.dotgg.gg/)",
     },
+    TierListInfo {
+        key: "gfl2",
+        title: "Girls' Frontline 2: Exilium — Tier List (GFL2 Help / Prydwen)",
+        url: "https://gfl2.help/en/tier-list",
+        source: "GFL2 Help & Prydwen.gg",
+        colour: 0xD99B26,
+        image: "https://gfl2.help/ump.png",
+        summary: "Community **Girls' Frontline 2: Exilium** T-Doll rankings by [GFL2 Help](https://gfl2.help/en/tier-list) and [Prydwen](https://www.prydwen.gg/gfl-exilium/tier-list), covering Gunsmoke Frontline, Peak Value Assessment and Bossing.",
+        table: "```\nTier     | Roles & Archetypes\n---------+----------------------------------------------\nT0–T0.5  | Burn, Freeze, Corrosion & Hydro core carries\nT1–T1.5  | Strong elemental supports & stability breakers\nT2–T3    | Early-game staples & niche flex picks\n```",
+        extra_links: "• [GFL2 Help Tier List](https://gfl2.help/en/tier-list)\n• [Prydwen GFL2 Tier List](https://www.prydwen.gg/gfl-exilium/tier-list)\n• [GFL2 Help Character & Weapon DB](https://gfl2.help/en/characters)",
+    },
+    TierListInfo {
+        key: "e7",
+        title: "Epic Seven — PvP & PvE Tier List (Epic7DB / Gacha.gg)",
+        url: "https://epic7db.com/tier-list",
+        source: "Epic7DB & Gacha.gg",
+        colour: 0x6C5CE7,
+        image: "https://epic7db.com/images/heroes/abigail.webp",
+        summary: "Reference **Epic Seven** hero rankings across RTA (World Arena), Guild War, Arena and PvE Hunts/Expeditions.",
+        table: "```\nMode         | What Matters Most\n-------------+------------------------------------------\nRTA / Arena  | Speed contesting, anti-cleave, ML5 bruisers\nGuild War    | Consistent 3v3 offense & defense cores\nPvE / Hunts  | Wyvern / Rift one-shots & Expedition teams\n```",
+        extra_links: "• [Epic7DB Tier List & Fribbels Data](https://epic7db.com/tier-list)\n• [Gacha.gg Epic Seven Tier List](https://www.gacha.gg/epic-seven/tier-list)\n• [CeciliaBot E7 Tools](https://ceciliabot.github.io/)",
+    },
+    TierListInfo {
+        key: "gbf",
+        title: "Granblue Fantasy — Character Tier List (GBF Wiki / GameWith)",
+        url: "https://gbf.wiki/Character_Tier_List",
+        source: "GBF Wiki & GameWith JP",
+        colour: 0x3498DB,
+        image: "https://siero-img.s3-us-west-2.amazonaws.com/characters/detail/3040001000_01.png",
+        summary: "The canonical **Granblue Fantasy** SSR ratings from [GBF Wiki](https://gbf.wiki/Character_Tier_List) & [GameWith](https://xn--bck3aza1a2if6kra4ee0hf.gamewith.jp/article/show/20722), split by Racing, Full Auto and High Difficulty.",
+        table: "```\nRating    | Content Focus\n----------+---------------------------------------------\n10.0      | Core Grands, 150 Eternals & Evokers\n9.5–9.9   | Top Guild War (GW) burst, FA & HL staples\n9.0–9.4   | Solid elemental specialists & flex units\n```",
+        extra_links: "• [GBF Wiki Character Tier List](https://gbf.wiki/Character_Tier_List)\n• [GameWith JP Tier List](https://xn--bck3aza1a2if6kra4ee0hf.gamewith.jp/article/show/20722)\n• [Granblue.team Grid Builder](https://granblue.team/)",
+    },
 ];
 
 pub fn embed_for(game: &str) -> Option<CreateEmbed> {
@@ -210,10 +243,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn all_sixteen_games_have_tier_lists() {
+    fn all_nineteen_games_have_tier_lists() {
         for g in [
             "fgo", "nikke", "bluearchive", "zzz", "bd2", "genshin", "hsr", "wuwa",
             "arknights", "endfield", "azurlane", "nte", "limbus", "r1999", "pgr", "umamusume",
+            "gfl2", "e7", "gbf",
         ] {
             assert!(embed_for(g).is_some(), "missing tier list for {g}");
         }
