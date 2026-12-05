@@ -1,5 +1,6 @@
 mod arknights;
 mod atlas;
+mod azurlane;
 mod bd2;
 mod bluearchive;
 mod commands;
@@ -61,6 +62,8 @@ async fn main() -> Result<()> {
         tokio::spawn(refresh_arknights(http.clone(), cfg.arknights_api.clone(), cfg.arknights_img.clone(), arknights.clone()));
         let endfield = Arc::new(RwLock::new(endfield::EndfieldIndex::default()));
         tokio::spawn(refresh_endfield(http.clone(), cfg.endfield_api.clone(), endfield.clone()));
+        let azurlane = Arc::new(RwLock::new(azurlane::AzurLaneIndex::default()));
+        tokio::spawn(refresh_azurlane(http.clone(), cfg.azurlane_api.clone(), azurlane.clone()));
         let handler = commands::Handler {
             http: http.clone(),
             servants,
@@ -78,6 +81,7 @@ async fn main() -> Result<()> {
             wuwa_api: cfg.wuwa_api.clone(),
             arknights,
             endfield,
+            azurlane,
         };
         let mut client = serenity::Client::builder(&cfg.token, serenity::all::GatewayIntents::empty())
             .event_handler(handler)
@@ -263,6 +267,23 @@ async fn refresh_endfield(http: reqwest::Client, base: String, out: Arc<RwLock<e
             }
             Err(e) => {
                 warn!("endfield list load failed: {e:#}");
+                Duration::from_secs(600)
+            }
+        };
+        tokio::time::sleep(wait).await;
+    }
+}
+
+async fn refresh_azurlane(http: reqwest::Client, base: String, out: Arc<RwLock<azurlane::AzurLaneIndex>>) {
+    loop {
+        let wait = match azurlane::fetch_index(&http, &base).await {
+            Ok(idx) => {
+                info!("loaded {} azur lane ships and {} equipments", idx.ships.len(), idx.equips.len());
+                *out.write().unwrap() = idx;
+                Duration::from_secs(12 * 3600)
+            }
+            Err(e) => {
+                warn!("azur lane list load failed: {e:#}");
                 Duration::from_secs(600)
             }
         };

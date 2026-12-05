@@ -124,6 +124,17 @@ const LISTS: &[TierListInfo] = &[
         table: "```\nEndgame Mode     | Roles Rated\n-----------------+-------------------------------------\nEchoes of War    | Damage, Enabler, Buffer\nUmbral Monument  | Full team synergies & hypercarries\nTier Scale       | T0 (Apex) → T0.5 → T1 → T1.5 → T2\n```",
         extra_links: "• [Prydwen Endfield Tier List](https://www.prydwen.gg/arknights-endfield/tier-list)\n• [Prydwen Team Tier List](https://www.prydwen.gg/arknights-endfield/team-tier-list)\n• [Endfield.gg Tier List (DotGG)](https://endfield.gg/tier-list/)",
     },
+    TierListInfo {
+        key: "azurlane",
+        title: "Azur Lane — EN Community Tier List (ECTL)",
+        url: "https://slaimuda.github.io/ectl/",
+        source: "EN Community Tier List (ECTL)",
+        colour: 0x2B90FF,
+        image: "https://raw.githubusercontent.com/AzurAPI/azurapi-js-setup/master/images/skins/068/Default/image.nobg.png",
+        summary: "The gold-standard **Azur Lane** tier list maintained by the [EN Community Tier List](https://slaimuda.github.io/ectl/) team, with recommended gear loadouts for every ship.",
+        table: "```\nTier     | Fleet Roles Rated\n---------+----------------------------------------------\nTEX      | Meta-defining UR / DR carries & buffers\nT0–T1    | Endgame Ch.14–15 & Operation Siren staples\nT2–T4    | Solid / niche ships & faction fleet fillers\n```",
+        extra_links: "• [EN Community Tier List (ECTL)](https://slaimuda.github.io/ectl/)\n• [Samheart's Equipment & Fleet Guide](https://samheart564.github.io/ECGC/equipment)\n• [Azur Lane Wiki (Koumakan)](https://azurlane.koumakan.jp/wiki/Azur_Lane_Wiki)",
+    },
 ];
 
 pub fn embed_for(game: &str) -> Option<CreateEmbed> {
@@ -144,8 +155,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn all_ten_games_have_tier_lists() {
-        for g in ["fgo", "nikke", "bluearchive", "zzz", "bd2", "genshin", "hsr", "wuwa", "arknights", "endfield"] {
+    fn all_eleven_games_have_tier_lists() {
+        for g in ["fgo", "nikke", "bluearchive", "zzz", "bd2", "genshin", "hsr", "wuwa", "arknights", "endfield", "azurlane"] {
             assert!(embed_for(g).is_some(), "missing tier list for {g}");
         }
     }

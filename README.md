@@ -123,18 +123,25 @@ Same idea for **Arknights: Endfield**: start typing (`laevatain`, `endministrato
 
 Data and images come from [Endfield.gg / DotGG](https://endfield.gg) (unofficial, free, non-commercial; game content © Hypergryph / GRYPHLINE). Point `ENDFIELD_API_URL` at a mirror to switch.
 
-## `/weapon <wuwa|genshin|hsr|zzz|endfield> <name>`
+## `/azurlane <name>`
 
-Weapon, Light Cone and W-Engine lookup separated by game (all with autocomplete, max-level stats, passive scaling and official icons):
+Same idea for **Azur Lane**: start typing (`new jersey`, `agir`, `enterprise`, `ニュージャージー`…) and autocomplete lists matching shipgirls. The reply shows the portrait, rarity, hull type, faction, ship class, Lv.125 stats, weapon slot efficiencies and all skills with official icons.
+
+Data and images come from [AzurAPI](https://github.com/AzurAPI/azurapi-js-setup) / [Koumakan Wiki](https://azurlane.koumakan.jp) (unofficial, free, non-commercial; game content © Manjuu / Yongshi / Yostar). Point `AZURLANE_API_URL` at a mirror to switch.
+
+## `/weapon <wuwa|genshin|hsr|zzz|endfield|azurlane> <name>`
+
+Weapon, Light Cone, W-Engine and Equipment lookup separated by game (all with autocomplete, max-level stats, passive scaling and official icons):
 - `/weapon wuwa <name>` — Wuthering Waves weapons (Lv.90 stats, R1 → R5)
 - `/weapon genshin <name>` — Genshin Impact weapons (Lv.90 stats, R1 & R5)
 - `/weapon hsr <name>` — Honkai: Star Rail Light Cones (Lv.80 HP/ATK/DEF, S1 → S5)
 - `/weapon zzz <name>` — Zenless Zone Zero W-Engines (Lv.60 stats, U1 & U5)
 - `/weapon endfield <name>` — Arknights: Endfield weapons (Lv.90 ATK, weapon skills Lv.1 → Lv.9)
+- `/weapon azurlane <name>` — Azur Lane equipment / gear (max tier stats, damage/RoF & icon)
 
 ## `/tier-list <game>`
 
-Shows a summary card with a clickable link, mode/tier overview table, extra resources and banner image pointing to the most reputable community tier list for all 10 supported games (FGO, NIKKE, Blue Archive, ZZZ, Brown Dust 2, Genshin Impact, HSR, Wuthering Waves, Arknights, Arknights: Endfield).
+Shows a summary card with a clickable link, mode/tier overview table, extra resources and banner image pointing to the most reputable community tier list for all 11 supported games (FGO, NIKKE, Blue Archive, ZZZ, Brown Dust 2, Genshin Impact, HSR, Wuthering Waves, Arknights, Arknights: Endfield, Azur Lane).
 
 ## Requirements
 
