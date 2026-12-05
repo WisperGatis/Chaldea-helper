@@ -1,14 +1,16 @@
-//! Wuthering Waves Resonator data from nanoka.cc (English text, portraits, icons, multi-lang search).
+//! Wuthering Waves Resonator & Weapon data from nanoka.cc (English text, portraits, icons, multi-lang search).
 use crate::search::{normalize, words_of, Searchable};
 use anyhow::{anyhow, Context, Result};
 use regex::Regex;
 use reqwest::Client;
 use serde_json::Value;
+use tracing::warn;
 
 #[derive(Default)]
 pub struct WuwaIndex {
     pub version: String,
     pub chars: Vec<WuwaEntry>,
+    pub weapons: Vec<WeaponEntry>,
 }
 
 pub struct WuwaEntry {
@@ -29,6 +31,38 @@ impl Searchable for WuwaEntry {
     fn haystack(&self) -> &str { &self.haystack }
     fn name_norm(&self) -> &str { &self.name_norm }
     fn order(&self) -> u64 { self.order }
+}
+
+pub struct WeaponEntry {
+    pub id: String,
+    pub name: String,
+    pub jp_name: Option<String>,
+    pub rarity: u8,
+    pub weapon_type: &'static str,
+    order: u64,
+    haystack: String,
+    words: Vec<String>,
+    name_norm: String,
+}
+
+impl Searchable for WeaponEntry {
+    fn words(&self) -> &[String] { &self.words }
+    fn haystack(&self) -> &str { &self.haystack }
+    fn name_norm(&self) -> &str { &self.name_norm }
+    fn order(&self) -> u64 { self.order }
+}
+
+pub struct WeaponView {
+    pub name: String,
+    pub jp_name: Option<String>,
+    pub url: String,
+    pub rarity: u8,
+    pub weapon_type: &'static str,
+    pub stats: String,
+    pub effect_name: String,
+    pub effect_desc: String,
+    pub lore: String,
+    pub icon: Option<String>,
 }
 
 pub struct Skill {
@@ -140,6 +174,40 @@ fn parse_chars(v: &Value) -> Result<Vec<WuwaEntry>> {
     Ok(out)
 }
 
+fn parse_weapons(v: &Value) -> Result<Vec<WeaponEntry>> {
+    let obj = v.as_object().context("wuwa weapon list was not a JSON object")?;
+    let mut out = Vec::with_capacity(obj.len());
+    for (id, w) in obj {
+        // Skip cosmetic weapon Projections (8xxxxxxx).
+        if id.starts_with('8') {
+            continue;
+        }
+        let name = st(&w["en"]).to_string();
+        if name.is_empty() {
+            continue;
+        }
+        let ja = st(&w["ja"]);
+        let zh = st(&w["zh"]);
+        let ko = st(&w["ko"]);
+        let rarity = w["rank"].as_u64().unwrap_or(4) as u8;
+        let weapon_type = weapon_label(w["type"].as_u64().unwrap_or(0));
+        let order = (rarity as u64) * 100_000_000 + id.parse::<u64>().unwrap_or(0);
+        let text = format!("{name} {ja} {zh} {ko} {weapon_type} {rarity}star");
+        out.push(WeaponEntry {
+            id: id.clone(),
+            order,
+            words: words_of(&text),
+            haystack: normalize(&text),
+            name_norm: normalize(&name),
+            name,
+            jp_name: if ja.is_empty() { None } else { Some(ja.to_string()) },
+            rarity,
+            weapon_type,
+        });
+    }
+    Ok(out)
+}
+
 pub async fn fetch_index(http: &Client, base: &str) -> Result<WuwaIndex> {
     let manifest: Value = http
         .get(format!("{base}/manifest.json"))
@@ -153,12 +221,26 @@ pub async fn fetch_index(http: &Client, base: &str) -> Result<WuwaIndex> {
         .ok_or_else(|| anyhow!("no ww version in nanoka manifest"))?
         .to_string();
 
-    let v: Value = http
-        .get(format!("{base}/ww/{version}/character.json"))
-        .send().await?.error_for_status()?
-        .json().await.context("wuwa character list was not JSON")?;
-    let chars = parse_chars(&v)?;
-    Ok(WuwaIndex { version, chars })
+    let chars_fut = async {
+        http.get(format!("{base}/ww/{version}/character.json"))
+            .send().await?.error_for_status()?
+            .json::<Value>().await.context("wuwa character list was not JSON")
+    };
+    let weps_fut = async {
+        http.get(format!("{base}/ww/{version}/weapon.json"))
+            .send().await?.error_for_status()?
+            .json::<Value>().await.context("wuwa weapon list was not JSON")
+    };
+    let (chars_res, weps_res) = tokio::join!(chars_fut, weps_fut);
+    let chars = parse_chars(&chars_res?)?;
+    let weapons = match weps_res.and_then(|v| parse_weapons(&v)) {
+        Ok(w) => w,
+        Err(e) => {
+            warn!("wuwa weapon list load failed: {e:#}");
+            Vec::new()
+        }
+    };
+    Ok(WuwaIndex { version, chars, weapons })
 }
 
 struct Formatter {
@@ -326,6 +408,105 @@ pub async fn fetch_view(
     Ok(Some(parse_view(base, id, &c, jp_name)))
 }
 
+fn format_weapon_stats(stats: &Value) -> String {
+    let Some(asc_map) = stats.as_object() else { return String::new() };
+    let Some(max_asc) = asc_map
+        .iter()
+        .filter_map(|(k, v)| Some((k.parse::<u32>().ok()?, v)))
+        .max_by_key(|(k, _)| *k)
+        .map(|(_, v)| v)
+        .and_then(|v| v.as_object())
+    else {
+        return String::new();
+    };
+    let Some((max_lv, arr)) = max_asc
+        .iter()
+        .filter_map(|(k, v)| Some((k.parse::<u32>().ok()?, v.as_array()?)))
+        .max_by_key(|(k, _)| *k)
+    else {
+        return String::new();
+    };
+    let mut parts = Vec::new();
+    for stat in arr {
+        let name = st(&stat["name"]);
+        let Some(val) = stat["value"].as_f64() else { continue };
+        let is_ratio = stat["is_ratio"].as_bool().unwrap_or(false);
+        let is_percent = stat["is_percent"].as_bool().unwrap_or(false);
+        let formatted = if is_ratio {
+            format!("{name} **{:.1}%**", val * 100.0)
+        } else if is_percent {
+            format!("{name} **{:.1}%**", val / 100.0)
+        } else {
+            format!("{name} **{}**", val.round() as i64)
+        };
+        parts.push(formatted);
+    }
+    if parts.is_empty() {
+        String::new()
+    } else {
+        format!("Lv.{max_lv}: {}", parts.join(" · "))
+    }
+}
+
+fn parse_weapon_view(base: &str, id: &str, w: &Value, jp_name: Option<String>) -> WeaponView {
+    let fmt = Formatter::new();
+    let params: Vec<String> = w["param"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .map(|p| {
+                    if let Some(ranks) = p.as_array() {
+                        let first = ranks.first().and_then(|x| x.as_str()).unwrap_or("");
+                        let last = ranks.last().and_then(|x| x.as_str()).unwrap_or("");
+                        if !first.is_empty() && !last.is_empty() && first != last {
+                            format!("{first} → {last}")
+                        } else {
+                            first.to_string()
+                        }
+                    } else {
+                        st(p).to_string()
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let effect_name = st(&w["effect_name"]).to_string();
+    let effect_desc = fmt.format(st(&w["effect"]), &params);
+    let lore = st(&w["desc"]).replace("\\n", "\n").trim().to_string();
+
+    WeaponView {
+        name: st(&w["name"]).to_string(),
+        jp_name,
+        url: format!("https://ww.nanoka.cc/weapon/{id}"),
+        rarity: w["rarity"].as_u64().unwrap_or(4) as u8,
+        weapon_type: weapon_label(w["type"].as_u64().unwrap_or(0)),
+        stats: format_weapon_stats(&w["stats"]),
+        effect_name,
+        effect_desc,
+        lore,
+        icon: asset_url(base, st(&w["icon"])),
+    }
+}
+
+pub async fn fetch_weapon_view(
+    http: &Client,
+    base: &str,
+    version: &str,
+    id: &str,
+    jp_name: Option<String>,
+) -> Result<Option<WeaponView>> {
+    let r = http
+        .get(format!("{base}/ww/{version}/en/weapon/{id}.json"))
+        .send()
+        .await?;
+    if r.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    let w: Value = r.error_for_status()?.json().await.context("wuwa weapon detail was not JSON")?;
+    Ok(Some(parse_weapon_view(base, id, &w, jp_name)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -347,8 +528,9 @@ mod tests {
         let http = Client::new();
         let base = "https://static.nanoka.cc";
         let idx = fetch_index(&http, base).await.unwrap();
-        println!("WuWa {} -> {} chars", idx.version, idx.chars.len());
+        println!("WuWa {} -> {} chars, {} weapons", idx.version, idx.chars.len(), idx.weapons.len());
         assert!(idx.chars.len() > 40);
+        assert!(idx.weapons.len() > 80);
         for q in ["changli", "jinhsi", "rover havoc", "散華", ""] {
             let r: Vec<_> = search(&idx.chars, q, 6)
                 .iter()
@@ -366,6 +548,14 @@ mod tests {
                 assert!(!raw_tag.is_match(&sk.desc), "raw tag in {} {}: {}", v.name, sk.name, sk.desc);
                 println!("  [{}] {} (len={})", sk.label, sk.name, sk.desc.chars().count());
             }
+        }
+        for q in ["emerald", "blazing brilliance", "lustrous razor", "blooming"] {
+            let w = search(&idx.weapons, q, 1)[0];
+            let v = fetch_weapon_view(&http, base, &idx.version, &w.id, w.jp_name.clone()).await.unwrap().unwrap();
+            println!("=== WEAPON {} ({:?}) | ★{} {} | {} ===", v.name, v.jp_name, v.rarity, v.weapon_type, v.stats);
+            println!("  [{}] {}", v.effect_name, v.effect_desc);
+            assert!(!v.stats.is_empty());
+            assert!(!raw_tag.is_match(&v.effect_desc), "raw tag in weapon {}: {}", v.name, v.effect_desc);
         }
     }
 }

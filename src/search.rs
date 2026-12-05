@@ -1,4 +1,4 @@
-//! Shared autocomplete search used by /servant, /nikke, /student, /agent, /bd2, /genshin, /hsr and /resonator.
+//! Shared autocomplete search used by /servant, /nikke, /student, /agent, /bd2, /genshin, /hsr, /resonator and /weapon.
 
 pub trait Searchable {
     /// Normalized words (for prefix matching) and the normalized haystack (substring fallback).

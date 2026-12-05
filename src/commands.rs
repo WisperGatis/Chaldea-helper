@@ -1,4 +1,4 @@
-//! Slash commands (gateway): /servant, /nikke, /student, /agent, /bd2, /genshin, /hsr and /resonator.
+//! Slash commands (gateway): /servant, /nikke, /student, /agent, /bd2, /genshin, /hsr, /resonator and /weapon.
 use crate::atlas::{self, Ability, ServantEntry, ServantView};
 use crate::bd2::{self, Bd2Entry, Bd2View};
 use crate::bluearchive::{StudentEntry, StudentView};
@@ -6,7 +6,7 @@ use crate::genshin::{self, GenshinIndex, GenshinView};
 use crate::hsr::{self, HsrIndex, HsrView};
 use crate::nikke::{self, NikkeEntry, NikkeView};
 use crate::search::search;
-use crate::wuwa::{self, WuwaIndex, WuwaView};
+use crate::wuwa::{self, WeaponView, WuwaIndex, WuwaView};
 use crate::zzz::{self, AgentView, ZzzIndex};
 use serenity::all::*;
 use std::sync::{Arc, RwLock};
@@ -89,7 +89,14 @@ impl EventHandler for Handler {
                     .required(true)
                     .set_autocomplete(true),
             );
-        match Command::set_global_commands(&ctx.http, vec![cmd, nikke_cmd, student_cmd, agent_cmd, bd2_cmd, genshin_cmd, hsr_cmd, resonator_cmd]).await {
+        let weapon_cmd = CreateCommand::new("weapon")
+            .description("Show a Wuthering Waves weapon's stats and passive (R1 → R5)")
+            .add_option(
+                CreateCommandOption::new(CommandOptionType::String, "name", "Weapon name, start typing to search")
+                    .required(true)
+                    .set_autocomplete(true),
+            );
+        match Command::set_global_commands(&ctx.http, vec![cmd, nikke_cmd, student_cmd, agent_cmd, bd2_cmd, genshin_cmd, hsr_cmd, resonator_cmd, weapon_cmd]).await {
             Ok(cmds) => {
                 let names: Vec<&str> = cmds.iter().map(|c| c.name.as_str()).collect();
                 info!("registered {} global commands: {}", names.len(), names.join(", "));
@@ -159,6 +166,13 @@ impl EventHandler for Handler {
                             .map(|c| (format!("{} — ★{} {} {}", c.name, c.rarity, c.element, c.weapon), c.id.clone()))
                             .collect()
                     }
+                    "weapon" => {
+                        let idx = self.wuwa.read().unwrap();
+                        search(&idx.weapons, &q, 25)
+                            .into_iter()
+                            .map(|w| (format!("{} — ★{} {}", w.name, w.rarity, w.weapon_type), w.id.clone()))
+                            .collect()
+                    }
                     _ => {
                         let list = self.servants.read().unwrap();
                         search(&list, &q, 25)
@@ -175,7 +189,7 @@ impl EventHandler for Handler {
                     warn!("autocomplete failed: {e:#}");
                 }
             }
-            Interaction::Command(cmd) if matches!(cmd.data.name.as_str(), "servant" | "nikke" | "student" | "agent" | "bd2" | "genshin" | "hsr" | "resonator") => {
+            Interaction::Command(cmd) if matches!(cmd.data.name.as_str(), "servant" | "nikke" | "student" | "agent" | "bd2" | "genshin" | "hsr" | "resonator" | "weapon") => {
                 let arg = cmd.data.options().iter().find_map(|o| match o.value {
                     ResolvedValue::String(s) => Some(s.to_string()),
                     _ => None,
@@ -191,6 +205,7 @@ impl EventHandler for Handler {
                     "genshin" => self.genshin(&arg).await,
                     "hsr" => self.hsr(&arg).await,
                     "resonator" => self.wuwa(&arg).await,
+                    "weapon" => self.wuwa_weapon(&arg).await,
                     _ => self.servant(&arg).await,
                 };
                 let edit = match res {
@@ -207,6 +222,32 @@ impl EventHandler for Handler {
 }
 
 impl Handler {
+    async fn wuwa_weapon(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
+        let (version, id, jp_name) = {
+            let idx = self.wuwa.read().unwrap();
+            if idx.weapons.is_empty() {
+                return Err("Wuthering Waves weapon database is still loading, try again in a moment (╥﹏╥)".into());
+            }
+            let entry = idx
+                .weapons
+                .iter()
+                .find(|w| w.id.eq_ignore_ascii_case(arg))
+                .or_else(|| search(&idx.weapons, arg, 1).first().copied());
+            let Some(w) = entry else {
+                return Err(format!("No Wuthering Waves weapon found for `{arg}` (≧﹏≦)"));
+            };
+            (idx.version.clone(), w.id.clone(), w.jp_name.clone())
+        };
+        match wuwa::fetch_weapon_view(&self.http, &self.wuwa_api, &version, &id, jp_name).await {
+            Ok(Some(v)) => Ok(wuwa_weapon_embeds(&v)),
+            Ok(None) => Err("Weapon not found in the Wuthering Waves database.".into()),
+            Err(e) => {
+                warn!("wuwa weapon fetch failed: {e:#}");
+                Err("The Wuthering Waves database didn't answer, try again in a moment (╥﹏╥)".into())
+            }
+        }
+    }
+
     async fn wuwa(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
         let (version, id, jp_name) = {
             let idx = self.wuwa.read().unwrap();
@@ -783,6 +824,44 @@ fn wuwa_embeds(v: &WuwaView) -> Vec<CreateEmbed> {
     }
     out.truncate(10);
     out
+}
+
+fn wuwa_weapon_embeds(v: &WeaponView) -> Vec<CreateEmbed> {
+    let colour = match v.rarity {
+        5 => 0xE5B93C,
+        4 => 0xA060D0,
+        3 => 0x5090E0,
+        2 => 0x55C98B,
+        _ => 0x909098,
+    };
+    let stars = "★".repeat(v.rarity as usize);
+    let title = match &v.jp_name {
+        Some(jp) => format!("{} ({jp})", v.name),
+        None => v.name.clone(),
+    };
+    let mut parts = vec![format!("**{stars}** · {}", v.weapon_type)];
+    if !v.stats.is_empty() {
+        parts.push(v.stats.clone());
+    }
+    if !v.effect_desc.is_empty() {
+        let heading = if v.effect_name.is_empty() {
+            "**Passive (R1 → R5)**".to_string()
+        } else {
+            format!("**{}** *(R1 → R5)*", v.effect_name)
+        };
+        parts.push(format!("\n{heading}\n{}", trunc(&v.effect_desc, 3000)));
+    }
+    if !v.lore.is_empty() {
+        parts.push(format!("\n*{}*", trunc(&v.lore, 400)));
+    }
+    let mut main = CreateEmbed::new()
+        .title(title)
+        .url(&v.url)
+        .description(parts.join("\n"))
+        .colour(colour)
+        .footer(CreateEmbedFooter::new("Wuthering Waves Weapon · nanoka.cc"));
+    if let Some(i) = &v.icon { main = main.thumbnail(i); }
+    vec![main]
 }
 
 #[cfg(test)]

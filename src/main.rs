@@ -209,7 +209,7 @@ async fn refresh_wuwa(http: reqwest::Client, base: String, out: Arc<RwLock<wuwa:
     loop {
         let wait = match wuwa::fetch_index(&http, &base).await {
             Ok(idx) => {
-                info!("loaded {} wuwa resonators (v{})", idx.chars.len(), idx.version);
+                info!("loaded {} wuwa resonators and {} weapons (v{})", idx.chars.len(), idx.weapons.len(), idx.version);
                 *out.write().unwrap() = idx;
                 Duration::from_secs(6 * 3600)
             }
