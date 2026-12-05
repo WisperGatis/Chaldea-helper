@@ -9,14 +9,18 @@ mod describe;
 mod endfield;
 mod genshin;
 mod hsr;
+mod limbus;
 mod nikke;
 mod notify;
 mod nte;
+mod pgr;
+mod r1999;
 mod reset;
 mod search;
 mod sources;
 mod state;
 mod tierlist;
+mod umamusume;
 mod wuwa;
 mod zzz;
 
@@ -67,6 +71,14 @@ async fn main() -> Result<()> {
         tokio::spawn(refresh_azurlane(http.clone(), cfg.azurlane_api.clone(), azurlane.clone()));
         let nte = Arc::new(RwLock::new(nte::NteIndex::default()));
         tokio::spawn(refresh_nte(http.clone(), cfg.nte_api.clone(), nte.clone()));
+        let limbus = Arc::new(RwLock::new(limbus::LimbusIndex::default()));
+        tokio::spawn(refresh_limbus(http.clone(), cfg.limbus_api.clone(), limbus.clone()));
+        let r1999 = Arc::new(RwLock::new(r1999::R1999Index::default()));
+        tokio::spawn(refresh_r1999(http.clone(), cfg.r1999_api.clone(), r1999.clone()));
+        let pgr = Arc::new(RwLock::new(pgr::PgrIndex::default()));
+        tokio::spawn(refresh_pgr(http.clone(), cfg.pgr_api.clone(), pgr.clone()));
+        let uma = Arc::new(RwLock::new(umamusume::UmaIndex::default()));
+        tokio::spawn(refresh_uma(http.clone(), cfg.uma_api.clone(), uma.clone()));
         let handler = commands::Handler {
             http: http.clone(),
             servants,
@@ -87,6 +99,13 @@ async fn main() -> Result<()> {
             azurlane,
             nte,
             nte_api: cfg.nte_api.clone(),
+            limbus,
+            limbus_api: cfg.limbus_api.clone(),
+            r1999,
+            r1999_api: cfg.r1999_api.clone(),
+            pgr,
+            pgr_api: cfg.pgr_api.clone(),
+            uma,
         };
         let mut client = serenity::Client::builder(&cfg.token, serenity::all::GatewayIntents::empty())
             .event_handler(handler)
@@ -306,6 +325,74 @@ async fn refresh_nte(http: reqwest::Client, base: String, out: Arc<RwLock<nte::N
             }
             Err(e) => {
                 warn!("nte list load failed: {e:#}");
+                Duration::from_secs(600)
+            }
+        };
+        tokio::time::sleep(wait).await;
+    }
+}
+
+async fn refresh_limbus(http: reqwest::Client, api: String, out: Arc<RwLock<limbus::LimbusIndex>>) {
+    loop {
+        let wait = match limbus::fetch_index(&http, &api).await {
+            Ok(idx) => {
+                info!("loaded {} limbus identities and {} e.g.o", idx.identities.len(), idx.egos.len());
+                *out.write().unwrap() = idx;
+                Duration::from_secs(12 * 3600)
+            }
+            Err(e) => {
+                warn!("limbus list load failed: {e:#}");
+                Duration::from_secs(600)
+            }
+        };
+        tokio::time::sleep(wait).await;
+    }
+}
+
+async fn refresh_r1999(http: reqwest::Client, api: String, out: Arc<RwLock<r1999::R1999Index>>) {
+    loop {
+        let wait = match r1999::fetch_index(&http, &api).await {
+            Ok(idx) => {
+                info!("loaded {} reverse: 1999 arcanists and {} psychubes", idx.arcanists.len(), idx.psychubes.len());
+                *out.write().unwrap() = idx;
+                Duration::from_secs(12 * 3600)
+            }
+            Err(e) => {
+                warn!("r1999 list load failed: {e:#}");
+                Duration::from_secs(600)
+            }
+        };
+        tokio::time::sleep(wait).await;
+    }
+}
+
+async fn refresh_pgr(http: reqwest::Client, api: String, out: Arc<RwLock<pgr::PgrIndex>>) {
+    loop {
+        let wait = match pgr::fetch_index(&http, &api).await {
+            Ok(idx) => {
+                info!("loaded {} pgr constructs and {} 6★ weapons", idx.constructs.len(), idx.weapons.len());
+                *out.write().unwrap() = idx;
+                Duration::from_secs(12 * 3600)
+            }
+            Err(e) => {
+                warn!("pgr list load failed: {e:#}");
+                Duration::from_secs(600)
+            }
+        };
+        tokio::time::sleep(wait).await;
+    }
+}
+
+async fn refresh_uma(http: reqwest::Client, base: String, out: Arc<RwLock<umamusume::UmaIndex>>) {
+    loop {
+        let wait = match umamusume::fetch_index(&http, &base).await {
+            Ok(idx) => {
+                info!("loaded {} umamusume characters and {} support cards", idx.chars.len(), idx.supports.len());
+                *out.write().unwrap() = idx;
+                Duration::from_secs(12 * 3600)
+            }
+            Err(e) => {
+                warn!("umamusume list load failed: {e:#}");
                 Duration::from_secs(600)
             }
         };

@@ -1,4 +1,4 @@
-//! Slash commands (gateway): /servant, /nikke, /student, /agent, /bd2, /genshin, /hsr, /resonator, /arknights, /endfield, /azurlane, /nte, /weapon and /tier-list.
+//! Slash commands (gateway): /servant, /nikke, /student, /agent, /bd2, /genshin, /hsr, /resonator, /arknights, /endfield, /azurlane, /nte, /limbus, /r1999, /pgr, /uma, /weapon and /tier-list.
 use crate::arknights::{ArknightsEntry, ArknightsView};
 use crate::atlas::{self, Ability, ServantEntry, ServantView};
 use crate::azurlane::{AzurLaneIndex, EquipView, ShipView};
@@ -7,10 +7,14 @@ use crate::bluearchive::{StudentEntry, StudentView};
 use crate::endfield::{EndfieldCharView, EndfieldIndex, EndfieldWeaponView};
 use crate::genshin::{self, GenshinIndex, GenshinView, GenshinWeaponView};
 use crate::hsr::{self, HsrIndex, HsrView, LightConeView};
+use crate::limbus::{self, EgoView, IdentityView, LimbusIndex};
 use crate::nikke::{self, NikkeEntry, NikkeView};
 use crate::nte::{self, NteIndex, NteView, NteWeaponView};
+use crate::pgr::{self, ConstructView, PgrIndex, PgrWeaponView};
+use crate::r1999::{self, ArcanistView, PsychubeView, R1999Index};
 use crate::search::search;
 use crate::tierlist;
+use crate::umamusume::{UmaCharView, UmaIndex, UmaSupportView};
 use crate::wuwa::{self, WeaponView, WuwaIndex, WuwaView};
 use crate::zzz::{self, AgentView, WEngineView, ZzzIndex};
 use serenity::all::*;
@@ -37,6 +41,13 @@ pub struct Handler {
     pub azurlane: Arc<RwLock<AzurLaneIndex>>,
     pub nte: Arc<RwLock<NteIndex>>,
     pub nte_api: String,
+    pub limbus: Arc<RwLock<LimbusIndex>>,
+    pub limbus_api: String,
+    pub r1999: Arc<RwLock<R1999Index>>,
+    pub r1999_api: String,
+    pub pgr: Arc<RwLock<PgrIndex>>,
+    pub pgr_api: String,
+    pub uma: Arc<RwLock<UmaIndex>>,
 }
 
 #[async_trait]
@@ -127,8 +138,36 @@ impl EventHandler for Handler {
                     .required(true)
                     .set_autocomplete(true),
             );
+        let limbus_cmd = CreateCommand::new("limbus")
+            .description("Show a Limbus Company Identity's skills, coins and passives (English)")
+            .add_option(
+                CreateCommandOption::new(CommandOptionType::String, "name", "Identity name, start typing to search")
+                    .required(true)
+                    .set_autocomplete(true),
+            );
+        let r1999_cmd = CreateCommand::new("r1999")
+            .description("Show a Reverse: 1999 Arcanist's Insights and Incantations (English)")
+            .add_option(
+                CreateCommandOption::new(CommandOptionType::String, "name", "Arcanist name, start typing to search")
+                    .required(true)
+                    .set_autocomplete(true),
+            );
+        let pgr_cmd = CreateCommand::new("pgr")
+            .description("Show a Punishing: Gray Raven Construct's info and skills (English)")
+            .add_option(
+                CreateCommandOption::new(CommandOptionType::String, "name", "Construct name, start typing to search")
+                    .required(true)
+                    .set_autocomplete(true),
+            );
+        let uma_cmd = CreateCommand::new("uma")
+            .description("Show an Umamusume: Pretty Derby character's profile and record (English)")
+            .add_option(
+                CreateCommandOption::new(CommandOptionType::String, "name", "Umamusume name, start typing to search")
+                    .required(true)
+                    .set_autocomplete(true),
+            );
         let weapon_cmd = CreateCommand::new("weapon")
-            .description("Show a weapon, Light Cone, W-Engine, Arc or equipment's stats and passive")
+            .description("Show a weapon, Light Cone, W-Engine, Arc, E.G.O, Psychube or Support Card")
             .add_option(
                 CreateCommandOption::new(CommandOptionType::SubCommand, "wuwa", "Wuthering Waves weapon (R1 → R5)")
                     .add_sub_option(
@@ -184,6 +223,38 @@ impl EventHandler for Handler {
                             .required(true)
                             .set_autocomplete(true),
                     ),
+            )
+            .add_option(
+                CreateCommandOption::new(CommandOptionType::SubCommand, "limbus", "Limbus Company E.G.O (Awakening & Corrosion)")
+                    .add_sub_option(
+                        CreateCommandOption::new(CommandOptionType::String, "name", "E.G.O name, start typing to search")
+                            .required(true)
+                            .set_autocomplete(true),
+                    ),
+            )
+            .add_option(
+                CreateCommandOption::new(CommandOptionType::SubCommand, "r1999", "Reverse: 1999 Psychube (Lv.60 & Amplification)")
+                    .add_sub_option(
+                        CreateCommandOption::new(CommandOptionType::String, "name", "Psychube name, start typing to search")
+                            .required(true)
+                            .set_autocomplete(true),
+                    ),
+            )
+            .add_option(
+                CreateCommandOption::new(CommandOptionType::SubCommand, "pgr", "Punishing: Gray Raven 6★ Weapon")
+                    .add_sub_option(
+                        CreateCommandOption::new(CommandOptionType::String, "name", "Weapon name, start typing to search")
+                            .required(true)
+                            .set_autocomplete(true),
+                    ),
+            )
+            .add_option(
+                CreateCommandOption::new(CommandOptionType::SubCommand, "uma", "Umamusume Support Card (hints & skills)")
+                    .add_sub_option(
+                        CreateCommandOption::new(CommandOptionType::String, "name", "Support Card name, start typing to search")
+                            .required(true)
+                            .set_autocomplete(true),
+                    ),
             );
         let tierlist_cmd = CreateCommand::new("tier-list")
             .description("Link and overview of the most reputable tier list for a supported gacha")
@@ -201,13 +272,18 @@ impl EventHandler for Handler {
                     .add_string_choice("Arknights", "arknights")
                     .add_string_choice("Arknights: Endfield", "endfield")
                     .add_string_choice("Azur Lane", "azurlane")
-                    .add_string_choice("Neverness to Everness (NTE)", "nte"),
+                    .add_string_choice("Neverness to Everness (NTE)", "nte")
+                    .add_string_choice("Limbus Company", "limbus")
+                    .add_string_choice("Reverse: 1999", "r1999")
+                    .add_string_choice("Punishing: Gray Raven (PGR)", "pgr")
+                    .add_string_choice("Umamusume: Pretty Derby", "umamusume"),
             );
         match Command::set_global_commands(
             &ctx.http,
             vec![
                 cmd, nikke_cmd, student_cmd, agent_cmd, bd2_cmd, genshin_cmd, hsr_cmd, resonator_cmd,
-                arknights_cmd, endfield_cmd, azurlane_cmd, nte_cmd, weapon_cmd, tierlist_cmd,
+                arknights_cmd, endfield_cmd, azurlane_cmd, nte_cmd, limbus_cmd, r1999_cmd, pgr_cmd,
+                uma_cmd, weapon_cmd, tierlist_cmd,
             ],
         )
         .await
@@ -316,6 +392,37 @@ impl EventHandler for Handler {
                             .map(|c| (format!("{} — ★{} {}", c.name, c.rarity, c.element), c.id.clone()))
                             .collect()
                     }
+                    "limbus" => {
+                        let idx = self.limbus.read().unwrap();
+                        search(&idx.identities, &q, 25)
+                            .into_iter()
+                            .map(|i| (i.title.clone(), i.title.clone()))
+                            .collect()
+                    }
+                    "r1999" => {
+                        let idx = self.r1999.read().unwrap();
+                        search(&idx.arcanists, &q, 25)
+                            .into_iter()
+                            .map(|a| (a.title.clone(), a.title.clone()))
+                            .collect()
+                    }
+                    "pgr" => {
+                        let idx = self.pgr.read().unwrap();
+                        search(&idx.constructs, &q, 25)
+                            .into_iter()
+                            .map(|c| (c.title.clone(), c.title.clone()))
+                            .collect()
+                    }
+                    "uma" => {
+                        let idx = self.uma.read().unwrap();
+                        search(&idx.chars, &q, 25)
+                            .into_iter()
+                            .map(|c| {
+                                let label = if c.va.is_empty() { c.name.clone() } else { format!("{} (CV: {})", c.name, c.va) };
+                                (label, c.id.clone())
+                            })
+                            .collect()
+                    }
                     "weapon" => {
                         let sub = ac.data.options.first().map(|o| o.name.as_str()).unwrap_or("");
                         match sub {
@@ -375,6 +482,34 @@ impl EventHandler for Handler {
                                     })
                                     .collect()
                             }
+                            "limbus" => {
+                                let idx = self.limbus.read().unwrap();
+                                search(&idx.egos, &q, 25)
+                                    .into_iter()
+                                    .map(|e| (e.title.clone(), e.title.clone()))
+                                    .collect()
+                            }
+                            "r1999" => {
+                                let idx = self.r1999.read().unwrap();
+                                search(&idx.psychubes, &q, 25)
+                                    .into_iter()
+                                    .map(|p| (p.title.clone(), p.title.clone()))
+                                    .collect()
+                            }
+                            "pgr" => {
+                                let idx = self.pgr.read().unwrap();
+                                search(&idx.weapons, &q, 25)
+                                    .into_iter()
+                                    .map(|w| (format!("{} — ★6 Weapon", w.title), w.title.clone()))
+                                    .collect()
+                            }
+                            "uma" => {
+                                let idx = self.uma.read().unwrap();
+                                search(&idx.supports, &q, 25)
+                                    .into_iter()
+                                    .map(|s| (format!("{} — {} {}", s.name, s.rarity, s.card_type), s.id.clone()))
+                                    .collect()
+                            }
                             _ => Vec::new(),
                         }
                     }
@@ -394,7 +529,7 @@ impl EventHandler for Handler {
                     warn!("autocomplete failed: {e:#}");
                 }
             }
-            Interaction::Command(cmd) if matches!(cmd.data.name.as_str(), "servant" | "nikke" | "student" | "agent" | "bd2" | "genshin" | "hsr" | "resonator" | "arknights" | "endfield" | "azurlane" | "nte" | "weapon" | "tier-list") => {
+            Interaction::Command(cmd) if matches!(cmd.data.name.as_str(), "servant" | "nikke" | "student" | "agent" | "bd2" | "genshin" | "hsr" | "resonator" | "arknights" | "endfield" | "azurlane" | "nte" | "limbus" | "r1999" | "pgr" | "uma" | "weapon" | "tier-list") => {
                 let resolved = cmd.data.options();
                 let (subcmd, arg) = match resolved.first() {
                     Some(ResolvedOption { name, value: ResolvedValue::SubCommand(sub_opts), .. }) => {
@@ -433,6 +568,10 @@ impl EventHandler for Handler {
                     "endfield" => self.endfield(&arg),
                     "azurlane" => self.azurlane(&arg),
                     "nte" => self.nte(&arg).await,
+                    "limbus" => self.limbus_id(&arg).await,
+                    "r1999" => self.r1999_char(&arg).await,
+                    "pgr" => self.pgr_char(&arg).await,
+                    "uma" => self.uma_char(&arg),
                     "weapon" => match subcmd.unwrap_or("") {
                         "wuwa" => self.wuwa_weapon(&arg).await,
                         "genshin" => self.genshin_weapon(&arg).await,
@@ -441,6 +580,10 @@ impl EventHandler for Handler {
                         "endfield" => self.endfield_weapon(&arg),
                         "azurlane" => self.azurlane_equip(&arg),
                         "nte" => self.nte_weapon(&arg).await,
+                        "limbus" => self.limbus_ego(&arg).await,
+                        "r1999" => self.r1999_psychube(&arg).await,
+                        "pgr" => self.pgr_weapon(&arg).await,
+                        "uma" => self.uma_support(&arg),
                         other => Err(format!("Unknown weapon game `{other}`.")),
                     },
                     "tier-list" => match tierlist::embed_for(&arg) {
@@ -463,6 +606,187 @@ impl EventHandler for Handler {
 }
 
 impl Handler {
+    async fn limbus_id(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
+        let title = {
+            let idx = self.limbus.read().unwrap();
+            if idx.identities.is_empty() {
+                return Err("Limbus Company database is still loading, try again in a moment (╥﹏╥)".into());
+            }
+            idx.identities
+                .iter()
+                .find(|i| i.title.eq_ignore_ascii_case(arg))
+                .or_else(|| search(&idx.identities, arg, 1).first().copied())
+                .map(|i| i.title.clone())
+        };
+        let Some(title) = title else {
+            return Err(format!("No Limbus Company Identity found for `{arg}` (≧﹏≦)"));
+        };
+        match limbus::fetch_identity(&self.http, &self.limbus_api, &title).await {
+            Ok(Some(v)) => Ok(limbus_id_embeds(&v)),
+            Ok(None) => Err("Identity not found on the Limbus Company Wiki.".into()),
+            Err(e) => {
+                warn!("limbus identity fetch failed: {e:#}");
+                Err("Limbus Company Wiki didn't answer, try again in a moment (╥﹏╥)".into())
+            }
+        }
+    }
+
+    async fn limbus_ego(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
+        let title = {
+            let idx = self.limbus.read().unwrap();
+            if idx.egos.is_empty() {
+                return Err("Limbus Company E.G.O database is still loading, try again in a moment (╥﹏╥)".into());
+            }
+            idx.egos
+                .iter()
+                .find(|e| e.title.eq_ignore_ascii_case(arg))
+                .or_else(|| search(&idx.egos, arg, 1).first().copied())
+                .map(|e| e.title.clone())
+        };
+        let Some(title) = title else {
+            return Err(format!("No Limbus Company E.G.O found for `{arg}` (≧﹏≦)"));
+        };
+        match limbus::fetch_ego(&self.http, &self.limbus_api, &title).await {
+            Ok(Some(v)) => Ok(limbus_ego_embeds(&v)),
+            Ok(None) => Err("E.G.O not found on the Limbus Company Wiki.".into()),
+            Err(e) => {
+                warn!("limbus ego fetch failed: {e:#}");
+                Err("Limbus Company Wiki didn't answer, try again in a moment (╥﹏╥)".into())
+            }
+        }
+    }
+
+    async fn r1999_char(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
+        let title = {
+            let idx = self.r1999.read().unwrap();
+            if idx.arcanists.is_empty() {
+                return Err("Reverse: 1999 database is still loading, try again in a moment (╥﹏╥)".into());
+            }
+            idx.arcanists
+                .iter()
+                .find(|a| a.title.eq_ignore_ascii_case(arg))
+                .or_else(|| search(&idx.arcanists, arg, 1).first().copied())
+                .map(|a| a.title.clone())
+        };
+        let Some(title) = title else {
+            return Err(format!("No Reverse: 1999 Arcanist found for `{arg}` (≧﹏≦)"));
+        };
+        match r1999::fetch_arcanist(&self.http, &self.r1999_api, &title).await {
+            Ok(Some(v)) => Ok(r1999_arcanist_embeds(&v)),
+            Ok(None) => Err("Arcanist not found on the Reverse: 1999 Wiki.".into()),
+            Err(e) => {
+                warn!("r1999 arcanist fetch failed: {e:#}");
+                Err("Reverse: 1999 Wiki didn't answer, try again in a moment (╥﹏╥)".into())
+            }
+        }
+    }
+
+    async fn r1999_psychube(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
+        let title = {
+            let idx = self.r1999.read().unwrap();
+            if idx.psychubes.is_empty() {
+                return Err("Reverse: 1999 Psychube database is still loading, try again in a moment (╥﹏╥)".into());
+            }
+            idx.psychubes
+                .iter()
+                .find(|p| p.title.eq_ignore_ascii_case(arg))
+                .or_else(|| search(&idx.psychubes, arg, 1).first().copied())
+                .map(|p| p.title.clone())
+        };
+        let Some(title) = title else {
+            return Err(format!("No Reverse: 1999 Psychube found for `{arg}` (≧﹏≦)"));
+        };
+        match r1999::fetch_psychube(&self.http, &self.r1999_api, &title).await {
+            Ok(Some(v)) => Ok(r1999_psychube_embeds(&v)),
+            Ok(None) => Err("Psychube not found on the Reverse: 1999 Wiki.".into()),
+            Err(e) => {
+                warn!("r1999 psychube fetch failed: {e:#}");
+                Err("Reverse: 1999 Wiki didn't answer, try again in a moment (╥﹏╥)".into())
+            }
+        }
+    }
+
+    async fn pgr_char(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
+        let title = {
+            let idx = self.pgr.read().unwrap();
+            if idx.constructs.is_empty() {
+                return Err("Punishing: Gray Raven database is still loading, try again in a moment (╥﹏╥)".into());
+            }
+            idx.constructs
+                .iter()
+                .find(|c| c.title.eq_ignore_ascii_case(arg))
+                .or_else(|| search(&idx.constructs, arg, 1).first().copied())
+                .map(|c| c.title.clone())
+        };
+        let Some(title) = title else {
+            return Err(format!("No PGR Construct found for `{arg}` (≧﹏≦)"));
+        };
+        match pgr::fetch_construct(&self.http, &self.pgr_api, &title).await {
+            Ok(Some(v)) => Ok(pgr_construct_embeds(&v)),
+            Ok(None) => Err("Construct not found on the PGR Wiki.".into()),
+            Err(e) => {
+                warn!("pgr construct fetch failed: {e:#}");
+                Err("PGR Wiki didn't answer, try again in a moment (╥﹏╥)".into())
+            }
+        }
+    }
+
+    async fn pgr_weapon(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
+        let title = {
+            let idx = self.pgr.read().unwrap();
+            if idx.weapons.is_empty() {
+                return Err("Punishing: Gray Raven weapon database is still loading, try again in a moment (╥﹏╥)".into());
+            }
+            idx.weapons
+                .iter()
+                .find(|w| w.title.eq_ignore_ascii_case(arg))
+                .or_else(|| search(&idx.weapons, arg, 1).first().copied())
+                .map(|w| w.title.clone())
+        };
+        let Some(title) = title else {
+            return Err(format!("No PGR 6★ Weapon found for `{arg}` (≧﹏≦)"));
+        };
+        match pgr::fetch_weapon(&self.http, &self.pgr_api, &title).await {
+            Ok(Some(v)) => Ok(pgr_weapon_embeds(&v)),
+            Ok(None) => Err("Weapon not found on the PGR Wiki.".into()),
+            Err(e) => {
+                warn!("pgr weapon fetch failed: {e:#}");
+                Err("PGR Wiki didn't answer, try again in a moment (╥﹏╥)".into())
+            }
+        }
+    }
+
+    fn uma_char(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
+        let idx = self.uma.read().unwrap();
+        if idx.chars.is_empty() {
+            return Err("Umamusume database is still loading, try again in a moment (╥﹏╥)".into());
+        }
+        let found = idx
+            .chars
+            .iter()
+            .find(|c| c.id.eq_ignore_ascii_case(arg))
+            .or_else(|| search(&idx.chars, arg, 1).first().copied());
+        match found {
+            Some(c) => Ok(uma_char_embeds(&c.view)),
+            None => Err(format!("No Umamusume character found for `{arg}` (≧﹏≦)")),
+        }
+    }
+
+    fn uma_support(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
+        let idx = self.uma.read().unwrap();
+        if idx.supports.is_empty() {
+            return Err("Umamusume Support Card database is still loading, try again in a moment (╥﹏╥)".into());
+        }
+        let found = idx
+            .supports
+            .iter()
+            .find(|s| s.id.eq_ignore_ascii_case(arg))
+            .or_else(|| search(&idx.supports, arg, 1).first().copied());
+        match found {
+            Some(s) => Ok(uma_support_embeds(&s.view)),
+            None => Err(format!("No Umamusume Support Card found for `{arg}` (≧﹏≦)")),
+        }
+    }
     async fn nte(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
         let (version, id, jp_name) = {
             let idx = self.nte.read().unwrap();
@@ -1722,6 +2046,338 @@ fn nte_weapon_embeds(v: &NteWeaponView) -> Vec<CreateEmbed> {
         .colour(colour)
         .footer(CreateEmbedFooter::new("Neverness to Everness Arc · nanoka.cc"));
     if let Some(i) = &v.icon { main = main.thumbnail(i); }
+    vec![main]
+}
+
+fn limbus_id_embeds(v: &IdentityView) -> Vec<CreateEmbed> {
+    let colour = match v.rarity {
+        3 => 0xE5B93C,
+        2 => 0xE05A47,
+        _ => 0x808088,
+    };
+    let zeros = "0".repeat(v.rarity.clamp(1, 3) as usize);
+    let mut lines = vec![format!("**{zeros}** · {}", v.sinner)];
+    let sub: Vec<String> = [
+        if v.season.is_empty() { String::new() } else { format!("Season {}", v.season) },
+        v.world.clone(),
+        v.keywords.clone(),
+    ]
+    .into_iter()
+    .filter(|s| !s.is_empty())
+    .collect();
+    if !sub.is_empty() {
+        lines.push(sub.join(" · "));
+    }
+    if !v.stats.is_empty() {
+        lines.push(v.stats.clone());
+    }
+    if !v.resistances.is_empty() {
+        lines.push(v.resistances.clone());
+    }
+    if !v.quote.is_empty() {
+        lines.push(format!("\n*\"{}\"*", trunc(&v.quote, 260)));
+    }
+    let mut main = CreateEmbed::new()
+        .title(&v.title)
+        .url(&v.url)
+        .description(lines.join("\n"))
+        .colour(colour)
+        .footer(CreateEmbedFooter::new("Limbus Company Identity · limbuscompany.wiki.gg"));
+    if let Some(img) = &v.image { main = main.image(img); }
+
+    let lens: Vec<usize> = v.skills.iter().map(|s| s.desc.chars().count()).collect();
+    let caps = budget_lengths(&lens, 4600);
+
+    let mut out = vec![main];
+    for (s, cap) in v.skills.iter().zip(caps) {
+        let meta = if s.meta.is_empty() { String::new() } else { format!("\n\n*{}*", s.meta) };
+        let e = CreateEmbed::new()
+            .title(format!("{}: {}", s.label, s.name))
+            .description(format!("{}{meta}", trunc(&s.desc, cap.min(3500))))
+            .colour(colour);
+        out.push(e);
+    }
+    out.truncate(10);
+    out
+}
+
+fn limbus_ego_embeds(v: &EgoView) -> Vec<CreateEmbed> {
+    let colour = match v.risk.to_uppercase().as_str() {
+        "ALEPH" => 0xD90429,
+        "WAW" => 0x9B5DE5,
+        "HE" => 0xF4A261,
+        "TETH" => 0x4CC9F0,
+        _ => 0x52B788,
+    };
+    let head: Vec<&str> = [v.risk.as_str(), v.sinner.as_str(), v.affinity.as_str(), v.abnormality.as_str()]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect();
+    let mut lines = vec![format!("**{}**", head.join(" · "))];
+    if !v.costs.is_empty() {
+        lines.push(format!("Cost: {}", v.costs));
+    }
+    if !v.resistances.is_empty() {
+        lines.push(format!("Resistances: {}", v.resistances));
+    }
+    if !v.quote.is_empty() {
+        lines.push(format!("\n*\"{}\"*", trunc(&v.quote, 260)));
+    }
+    let mut main = CreateEmbed::new()
+        .title(&v.title)
+        .url(&v.url)
+        .description(lines.join("\n"))
+        .colour(colour)
+        .footer(CreateEmbedFooter::new("Limbus Company E.G.O · limbuscompany.wiki.gg"));
+    if let Some(img) = &v.image { main = main.image(img); }
+
+    let lens: Vec<usize> = v.skills.iter().map(|s| s.desc.chars().count()).collect();
+    let caps = budget_lengths(&lens, 4600);
+
+    let mut out = vec![main];
+    for (s, cap) in v.skills.iter().zip(caps) {
+        let meta = if s.meta.is_empty() { String::new() } else { format!("\n\n*{}*", s.meta) };
+        let e = CreateEmbed::new()
+            .title(format!("{}: {}", s.label, s.name))
+            .description(format!("{}{meta}", trunc(&s.desc, cap.min(3500))))
+            .colour(colour);
+        out.push(e);
+    }
+    out.truncate(10);
+    out
+}
+
+fn r1999_arcanist_embeds(v: &ArcanistView) -> Vec<CreateEmbed> {
+    let colour = match v.afflatus.to_lowercase().as_str() {
+        "beast" => 0xE76F51,
+        "plant" => 0x52B788,
+        "star" => 0x4EA8DE,
+        "mineral" => 0xE9C46A,
+        "spirit" => 0x9B5DE5,
+        "intellect" => 0xF4A261,
+        _ => 0xC89B3C,
+    };
+    let stars = "★".repeat(v.rarity as usize);
+    let head: Vec<&str> = [v.afflatus.as_str(), v.damage_type.as_str()]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect();
+    let mut lines = vec![format!("**{stars}** · {}", head.join(" · "))];
+    if !v.tags.is_empty() {
+        lines.push(format!("Tags: {}", v.tags));
+    }
+    let sub: Vec<&str> = [v.origin.as_str(), v.release.as_str()]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect();
+    if !sub.is_empty() {
+        lines.push(sub.join(" · "));
+    }
+    let mut main = CreateEmbed::new()
+        .title(&v.title)
+        .url(&v.url)
+        .description(lines.join("\n"))
+        .colour(colour)
+        .footer(CreateEmbedFooter::new("Reverse: 1999 · reverse1999.fandom.com"));
+    if let Some(img) = &v.image { main = main.image(img); }
+
+    let lens: Vec<usize> = v.sections.iter().map(|s| s.desc.chars().count()).collect();
+    let caps = budget_lengths(&lens, 4600);
+
+    let mut out = vec![main];
+    for (s, cap) in v.sections.iter().zip(caps) {
+        let e = CreateEmbed::new()
+            .title(&s.title)
+            .description(trunc(&s.desc, cap.min(3500)))
+            .colour(colour);
+        out.push(e);
+    }
+    out.truncate(10);
+    out
+}
+
+fn r1999_psychube_embeds(v: &PsychubeView) -> Vec<CreateEmbed> {
+    let colour = match v.rarity {
+        6 => 0xFF7100,
+        5 => 0xE5B93C,
+        4 => 0xA060D0,
+        _ => 0x5090E0,
+    };
+    let stars = "★".repeat(v.rarity as usize);
+    let head = if v.label.is_empty() {
+        format!("**{stars}** · Psychube")
+    } else {
+        format!("**{stars}** · {} Psychube", v.label)
+    };
+    let mut parts = vec![head];
+    if !v.stats.is_empty() {
+        parts.push(v.stats.clone());
+    }
+    if !v.special_stat.is_empty() {
+        parts.push(format!("Special Stat: {}", v.special_stat));
+    }
+    if !v.amp_1.is_empty() {
+        if !v.amp_5.is_empty() && v.amp_5 != v.amp_1 {
+            parts.push(format!("\n**Amplification**\n**Lv.1:** {}\n\n**Lv.5:** {}", trunc(&v.amp_1, 1400), trunc(&v.amp_5, 1400)));
+        } else {
+            parts.push(format!("\n**Amplification**\n{}", trunc(&v.amp_1, 2600)));
+        }
+    }
+    if !v.impression.is_empty() {
+        parts.push(format!("\n*{}*", trunc(&v.impression, 350)));
+    }
+    let mut main = CreateEmbed::new()
+        .title(&v.title)
+        .url(&v.url)
+        .description(parts.join("\n"))
+        .colour(colour)
+        .footer(CreateEmbedFooter::new("Reverse: 1999 Psychube · reverse1999.fandom.com"));
+    if let Some(img) = &v.image { main = main.thumbnail(img); }
+    vec![main]
+}
+
+fn pgr_construct_embeds(v: &ConstructView) -> Vec<CreateEmbed> {
+    let el = v.element.to_lowercase();
+    let colour = if el.contains("fire") {
+        0xF05A28
+    } else if el.contains("ice") {
+        0x4CC2F1
+    } else if el.contains("lightning") {
+        0xF4D258
+    } else if el.contains("dark") {
+        0x9B5DE5
+    } else if el.contains("void") || el.contains("nihil") {
+        0xFF4F9A
+    } else {
+        0xC0C0C8
+    };
+    let head: Vec<&str> = [v.rank.as_str(), v.class_type.as_str(), v.element.as_str()]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect();
+    let mut lines = vec![format!("**{}**", head.join(" · "))];
+    let mut sub = Vec::new();
+    if !v.faction.is_empty() && v.faction.to_lowercase() != "n/a" {
+        sub.push(v.faction.clone());
+    }
+    if !v.signature.is_empty() {
+        sub.push(format!("Signature: **{}**", v.signature));
+    }
+    if !sub.is_empty() {
+        lines.push(sub.join(" · "));
+    }
+    if !v.quote.is_empty() {
+        lines.push(format!("\n*\"{}\"*", trunc(&v.quote, 300)));
+    }
+    let mut main = CreateEmbed::new()
+        .title(&v.title)
+        .url(&v.url)
+        .description(lines.join("\n"))
+        .colour(colour)
+        .footer(CreateEmbedFooter::new("Punishing: Gray Raven · punishing-gray-raven.fandom.com"));
+    if let Some(img) = &v.image { main = main.image(img); }
+
+    let lens: Vec<usize> = v.sections.iter().map(|s| s.desc.chars().count()).collect();
+    let caps = budget_lengths(&lens, 4600);
+
+    let mut out = vec![main];
+    for (s, cap) in v.sections.iter().zip(caps) {
+        let e = CreateEmbed::new()
+            .title(&s.title)
+            .description(trunc(&s.desc, cap.min(3500)))
+            .colour(colour);
+        out.push(e);
+    }
+    out.truncate(10);
+    out
+}
+
+fn pgr_weapon_embeds(v: &PgrWeaponView) -> Vec<CreateEmbed> {
+    let colour = match v.rarity {
+        6 => 0xFF7100,
+        5 => 0xE5B93C,
+        _ => 0xA060D0,
+    };
+    let stars = "★".repeat(v.rarity as usize);
+    let mut parts = vec![format!("**{stars}** · {}", v.weapon_type)];
+    if !v.stats.is_empty() {
+        parts.push(v.stats.clone());
+    }
+    if !v.passive.is_empty() {
+        parts.push(format!("\n{}", trunc(&v.passive, 2800)));
+    }
+    if !v.lore.is_empty() {
+        parts.push(format!("\n*{}*", trunc(&v.lore, 350)));
+    }
+    let mut main = CreateEmbed::new()
+        .title(&v.title)
+        .url(&v.url)
+        .description(parts.join("\n"))
+        .colour(colour)
+        .footer(CreateEmbedFooter::new("Punishing: Gray Raven Weapon · punishing-gray-raven.fandom.com"));
+    if let Some(img) = &v.image { main = main.thumbnail(img); }
+    vec![main]
+}
+
+fn uma_char_embeds(v: &UmaCharView) -> Vec<CreateEmbed> {
+    let mut lines = Vec::new();
+    if !v.catchphrase.is_empty() {
+        lines.push(format!("*\"{}\"*", v.catchphrase));
+    }
+    let mut meta = Vec::new();
+    if !v.va.is_empty() { meta.push(format!("CV: **{}**", v.va)); }
+    if !v.birthday.is_empty() { meta.push(format!("Birthday: {}", v.birthday)); }
+    if !v.height.is_empty() { meta.push(format!("Height: {}", v.height)); }
+    if !v.three_sizes.is_empty() { meta.push(v.three_sizes.clone()); }
+    if !meta.is_empty() {
+        lines.push(meta.join(" · "));
+    }
+    if !v.weight.is_empty() {
+        lines.push(format!("Weight: {}", v.weight));
+    }
+    if !v.bio.is_empty() {
+        lines.push(format!("\n{}", trunc(&v.bio, 1800)));
+    }
+    if !v.rl_record.is_empty() {
+        lines.push(format!("\n**Real-Life Racehorse**\n{}", trunc(&v.rl_record, 400)));
+    }
+    let mut main = CreateEmbed::new()
+        .title(&v.name)
+        .url(&v.url)
+        .description(lines.join("\n"))
+        .colour(v.colour)
+        .footer(CreateEmbedFooter::new("Umamusume: Pretty Derby · umamusume.dotgg.gg"));
+    if let Some(p) = &v.portrait { main = main.image(p); }
+    if let Some(t) = &v.thumb { main = main.thumbnail(t); }
+    vec![main]
+}
+
+fn uma_support_embeds(v: &UmaSupportView) -> Vec<CreateEmbed> {
+    let colour = match v.rarity {
+        "SSR" => 0xFF6EC7,
+        "SR" => 0xE5B93C,
+        _ => 0x5090E0,
+    };
+    let mut parts = vec![format!("**{}** · {} Support Card", v.rarity, v.card_type)];
+    let mut sub = Vec::new();
+    if !v.obtained.is_empty() { sub.push(format!("Source: {}", v.obtained)); }
+    if !v.release.is_empty() { sub.push(format!("Released: {}", v.release)); }
+    if !sub.is_empty() {
+        parts.push(sub.join(" · "));
+    }
+    if !v.event_skills.is_empty() {
+        parts.push(format!("\n**Event Skills**\n{}", v.event_skills.join(" · ")));
+    }
+    if !v.hints.is_empty() {
+        parts.push(format!("\n**Hint Skills**\n{}", v.hints.join(" · ")));
+    }
+    let main = CreateEmbed::new()
+        .title(format!("{} ({} {})", v.name, v.rarity, v.card_type))
+        .url(&v.url)
+        .description(parts.join("\n"))
+        .colour(colour)
+        .thumbnail(&v.image)
+        .footer(CreateEmbedFooter::new("Umamusume Support Card · umamusume.dotgg.gg"));
     vec![main]
 }
 

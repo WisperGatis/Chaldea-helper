@@ -137,9 +137,16 @@ Same idea for **Neverness to Everness (NTE)**: start typing (`sakiri`, `nanally`
 
 Data and images come from [nanoka.cc](https://nte.nanoka.cc) (unofficial, free, non-commercial; game content © Hotta Studio / Perfect World). Point `NTE_API_URL` at a mirror to switch.
 
-## `/weapon <wuwa|genshin|hsr|zzz|endfield|azurlane|nte> <name>`
+## `/limbus <name>`, `/r1999 <name>`, `/pgr <name>` & `/uma <name>`
 
-Weapon, Light Cone, W-Engine, Arc and Equipment lookup separated by game (all with autocomplete, max-level stats, passive scaling and official icons):
+- **`/limbus <name>`** — **Limbus Company** Identities (Sinner, 0/00/000 rarity, stats, Slash/Pierce/Blunt resistances, Skill 1–3 & Defense with Sin/Base/Coin power, Combat & Support Passives; data from `limbuscompany.wiki.gg`).
+- **`/r1999 <name>`** — **Reverse: 1999** Arcanists (rarity, Afflatus, damage type, tags, Insights I–III and Incantations / Ultimate; data from `reverse1999.fandom.com`).
+- **`/pgr <name>`** — **Punishing: Gray Raven** Constructs (rank, class, element, faction, signature weapon, specialty & skills; data from `punishing-gray-raven.fandom.com`).
+- **`/uma <name>`** — **Umamusume: Pretty Derby** characters (portrait, catchphrase, VA, profile, bio & real-life racehorse record; data from `umamusume.dotgg.gg`).
+
+## `/weapon <wuwa|genshin|hsr|zzz|endfield|azurlane|nte|limbus|r1999|pgr|uma> <name>`
+
+Weapon, Light Cone, W-Engine, Arc, E.G.O, Psychube, Support Card and Equipment lookup separated by game (all with autocomplete, max-level stats, passives and icons):
 - `/weapon wuwa <name>` — Wuthering Waves weapons (Lv.90 stats, R1 → R5)
 - `/weapon genshin <name>` — Genshin Impact weapons (Lv.90 stats, R1 & R5)
 - `/weapon hsr <name>` — Honkai: Star Rail Light Cones (Lv.80 HP/ATK/DEF, S1 → S5)
@@ -147,10 +154,14 @@ Weapon, Light Cone, W-Engine, Arc and Equipment lookup separated by game (all wi
 - `/weapon endfield <name>` — Arknights: Endfield weapons (Lv.90 ATK, weapon skills Lv.1 → Lv.9)
 - `/weapon azurlane <name>` — Azur Lane equipment / gear (max tier stats, damage/RoF & icon)
 - `/weapon nte <name>` — Neverness to Everness Arcs (Lv.80 stats, effect Lv.1 → Lv.5 & icon)
+- `/weapon limbus <name>` — Limbus Company E.G.O (Risk level, Sin costs, Awakening & Corrosion skills, passive)
+- `/weapon r1999 <name>` — Reverse: 1999 Psychubes (Lv.60 stats, special stat, Amplification Lv.1 & Lv.5)
+- `/weapon pgr <name>` — Punishing: Gray Raven 6★ Weapons (ATK/CRIT, passive & lore)
+- `/weapon uma <name>` — Umamusume Support Cards (SSR/SR/R, type, event skills & hint skills)
 
 ## `/tier-list <game>`
 
-Shows a summary card with a clickable link, mode/tier overview table, extra resources and banner image pointing to the most reputable community tier list for all 12 supported games (FGO, NIKKE, Blue Archive, ZZZ, Brown Dust 2, Genshin Impact, HSR, Wuthering Waves, Arknights, Arknights: Endfield, Azur Lane, Neverness to Everness).
+Shows a summary card with a clickable link, mode/tier overview table, extra resources and banner image pointing to the most reputable community tier list for all 16 supported games (FGO, NIKKE, Blue Archive, ZZZ, Brown Dust 2, Genshin Impact, HSR, Wuthering Waves, Arknights, Arknights: Endfield, Azur Lane, Neverness to Everness, Limbus Company, Reverse: 1999, Punishing: Gray Raven, Umamusume).
 
 ## Requirements
 
