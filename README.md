@@ -46,11 +46,12 @@ cp .env.example .env   # then edit it
 | `BLACKMOD_VERSION_REGEX` | no | Regex, **first capture group** = version. Default matches `Version 2.x.x`. Check it against the real page! |
 | `CHECK_INTERVAL_HOURS` | no | Default `3` (decimals OK) |
 | `ATLAS_CHECK` | no | Default `true` |
-| `ENABLE_COMMANDS` | no | Default `true`. Enables `/servant`, `/nikke`, `/student`, `/agent` (keeps a gateway connection open) |
+| `ENABLE_COMMANDS` | no | Default `true`. Enables `/servant`, `/nikke`, `/student`, `/agent`, `/bd2` (keeps a gateway connection open) |
 | `NIKKE_CHECK` | no | Default `true` |
 | `NIKKE_API_URL` | no | Default `https://nikke-api.pages.dev` (data source for `/nikke`) |
 | `SCHALEDB_URL` | no | Default `https://schaledb.com` (data source for `/student`) |
 | `ZZZ_API_URL` | no | Default `https://static.nanoka.cc` (data source for `/agent`) |
+| `BD2_API_URL` | no | Default `https://api.dotgg.gg` (data source for `/bd2`) |
 | `RESET_REMINDERS`, `RESET_GAMES`, `FGO_RESET_UTC`, `NIKKE_RESET_UTC`, `RESET_WARN_MINUTES` | no | See *Daily reset reminders* |
 | `PING_ROLE_ID` | no | Role to ping on update |
 | `STATE_PATH` | no | Default `state.json` |
@@ -79,6 +80,12 @@ Data and images come from [SchaleDB](https://schaledb.com) (unofficial, free, no
 Same idea for **Zenless Zone Zero**: start typing and autocomplete lists matching agents and their variants (`anby` → Anby, Soldier 0 - Anby; `miyabi`, `星見`, specialties and elements work too). The reply has the portrait, rank / specialty / attribute / attack type / faction, and Core Skill (max level F, including Awakened Potential when available), Basic Attack, Dodge, Special Attack, Chain Attack & Ultimate, and Assist with their icons.
 
 Data and images come from [nanoka.cc](https://zzz.nanoka.cc) (unofficial, free, non-commercial; game content © HoYoverse / COGNOSPHERE). If it ever goes down, only `/agent` is affected. Point `ZZZ_API_URL` at a mirror to switch.
+
+## `/bd2 <name>`
+
+Same idea for **Brown Dust 2**: start typing a character or costume name (`justia`, `b-rank idol`, `venaka`, `eclipse`…) and autocomplete lists matching characters. The reply shows the character's portrait, element, damage type, target type (`Very Front` / `Vault`), knockback direction, exclusive gear, field ability, and every costume's skill at `+5` with Potential (plus Burst when available) along with a visual **AoE tile grid** showing the main target (`🎯`), base hit area, Potential range upgrades (`⬜`) and Burst range upgrades (`🟧`).
+
+Data and images come from [DotGG](https://dotgg.gg/brown-dust-2/characters/) / [Brown Dust 2 Wiki](https://browndust2.miraheze.org) (unofficial, free, non-commercial; game content © NEOWIZ / GAMFS N). If it ever goes down, only `/bd2` is affected. Point `BD2_API_URL` at a mirror to switch.
 
 ## Requirements
 

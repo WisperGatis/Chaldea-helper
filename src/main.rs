@@ -1,4 +1,5 @@
 mod atlas;
+mod bd2;
 mod bluearchive;
 mod commands;
 mod config;
@@ -42,6 +43,8 @@ async fn main() -> Result<()> {
         tokio::spawn(refresh_students(http.clone(), cfg.schaledb_url.clone(), students.clone()));
         let zzz = Arc::new(RwLock::new(zzz::ZzzIndex::default()));
         tokio::spawn(refresh_agents(http.clone(), cfg.zzz_api.clone(), zzz.clone()));
+        let bd2 = Arc::new(RwLock::new(Vec::new()));
+        tokio::spawn(refresh_bd2(http.clone(), cfg.bd2_api.clone(), bd2.clone()));
         let handler = commands::Handler {
             http: http.clone(),
             servants,
@@ -50,6 +53,7 @@ async fn main() -> Result<()> {
             students,
             zzz,
             zzz_api: cfg.zzz_api.clone(),
+            bd2,
         };
         let mut client = serenity::Client::builder(&cfg.token, serenity::all::GatewayIntents::empty())
             .event_handler(handler)
@@ -128,6 +132,23 @@ async fn refresh_agents(http: reqwest::Client, base: String, out: Arc<RwLock<zzz
             }
             Err(e) => {
                 warn!("zzz agent list load failed: {e:#}");
+                Duration::from_secs(600)
+            }
+        };
+        tokio::time::sleep(wait).await;
+    }
+}
+
+async fn refresh_bd2(http: reqwest::Client, base: String, out: Arc<RwLock<Vec<bd2::Bd2Entry>>>) {
+    loop {
+        let wait = match bd2::fetch_list(&http, &base).await {
+            Ok(l) => {
+                info!("loaded {} brown dust 2 characters", l.len());
+                *out.write().unwrap() = l;
+                Duration::from_secs(6 * 3600)
+            }
+            Err(e) => {
+                warn!("brown dust 2 list load failed: {e:#}");
                 Duration::from_secs(600)
             }
         };

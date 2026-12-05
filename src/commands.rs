@@ -1,5 +1,6 @@
-//! Slash commands (gateway): /servant, /nikke, /student and /agent with autocomplete.
+//! Slash commands (gateway): /servant, /nikke, /student, /agent and /bd2 with autocomplete.
 use crate::atlas::{self, Ability, ServantEntry, ServantView};
+use crate::bd2::{self, Bd2Entry, Bd2View};
 use crate::bluearchive::{StudentEntry, StudentView};
 use crate::nikke::{self, NikkeEntry, NikkeView};
 use crate::search::search;
@@ -16,6 +17,7 @@ pub struct Handler {
     pub students: Arc<RwLock<Vec<StudentEntry>>>,
     pub zzz: Arc<RwLock<ZzzIndex>>,
     pub zzz_api: String,
+    pub bd2: Arc<RwLock<Vec<Bd2Entry>>>,
 }
 
 #[async_trait]
@@ -50,7 +52,14 @@ impl EventHandler for Handler {
                     .required(true)
                     .set_autocomplete(true),
             );
-        match Command::set_global_commands(&ctx.http, vec![cmd, nikke_cmd, student_cmd, agent_cmd]).await {
+        let bd2_cmd = CreateCommand::new("bd2")
+            .description("Show a Brown Dust 2 character's costumes, skills & AoE ranges")
+            .add_option(
+                CreateCommandOption::new(CommandOptionType::String, "name", "Character or costume name, start typing to search")
+                    .required(true)
+                    .set_autocomplete(true),
+            );
+        match Command::set_global_commands(&ctx.http, vec![cmd, nikke_cmd, student_cmd, agent_cmd, bd2_cmd]).await {
             Ok(cmds) => {
                 let names: Vec<&str> = cmds.iter().map(|c| c.name.as_str()).collect();
                 info!("registered {} global commands: {}", names.len(), names.join(", "));
@@ -85,6 +94,20 @@ impl EventHandler for Handler {
                             .map(|a| (format!("{} — {}-Rank {} ({})", a.name, a.rank, a.specialty, a.element), a.id.to_string()))
                             .collect()
                     }
+                    "bd2" => {
+                        let list = self.bd2.read().unwrap();
+                        search(&list, &q, 25)
+                            .into_iter()
+                            .map(|c| {
+                                let label = format!(
+                                    "{} — ★{} {} {} ({} costume{})",
+                                    c.name, c.star, c.element, c.damage_type, c.costume_count,
+                                    if c.costume_count == 1 { "" } else { "s" }
+                                );
+                                (label, c.id.clone())
+                            })
+                            .collect()
+                    }
                     _ => {
                         let list = self.servants.read().unwrap();
                         search(&list, &q, 25)
@@ -101,7 +124,7 @@ impl EventHandler for Handler {
                     warn!("autocomplete failed: {e:#}");
                 }
             }
-            Interaction::Command(cmd) if matches!(cmd.data.name.as_str(), "servant" | "nikke" | "student" | "agent") => {
+            Interaction::Command(cmd) if matches!(cmd.data.name.as_str(), "servant" | "nikke" | "student" | "agent" | "bd2") => {
                 let arg = cmd.data.options().iter().find_map(|o| match o.value {
                     ResolvedValue::String(s) => Some(s.to_string()),
                     _ => None,
@@ -113,6 +136,7 @@ impl EventHandler for Handler {
                     "nikke" => self.nikke(&arg).await,
                     "student" => self.student(&arg),
                     "agent" => self.agent(&arg).await,
+                    "bd2" => self.bd2(&arg),
                     _ => self.servant(&arg).await,
                 };
                 let edit = match res {
@@ -129,6 +153,21 @@ impl EventHandler for Handler {
 }
 
 impl Handler {
+    fn bd2(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
+        let list = self.bd2.read().unwrap();
+        if list.is_empty() {
+            return Err("Brown Dust 2 database is still loading, try again in a moment (╥﹏╥)".into());
+        }
+        let found = list
+            .iter()
+            .find(|c| c.id.eq_ignore_ascii_case(arg))
+            .or_else(|| search(&list, arg, 1).first().copied());
+        match found {
+            Some(c) => Ok(bd2_embeds(&c.view)),
+            None => Err(format!("No Brown Dust 2 character found for `{arg}` (≧﹏≦)")),
+        }
+    }
+
     async fn agent(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
         let (version, id, jp_name, nouns) = {
             let idx = self.zzz.read().unwrap();
@@ -393,6 +432,70 @@ fn agent_embeds(v: &AgentView) -> Vec<CreateEmbed> {
             .description(trunc(&s.desc, cap.min(3500)))
             .colour(colour)
             .thumbnail(&s.icon);
+        out.push(e);
+    }
+    out.truncate(10);
+    out
+}
+
+fn bd2_embeds(v: &Bd2View) -> Vec<CreateEmbed> {
+    let colour = match v.element.to_lowercase().as_str() {
+        "fire" => 0xE84C3D,
+        "water" => 0x3498DB,
+        "wind" => 0x2ECC71,
+        "light" => 0xF1C40F,
+        "darkness" => 0x9B59B6,
+        _ => 0xE5B93C,
+    };
+    let stars = "★".repeat(v.star as usize);
+    let arrow = bd2::knockback_arrow(&v.knockback);
+    let kb = if arrow.is_empty() { v.knockback.clone() } else { format!("{} {arrow}", v.knockback) };
+    let mut lines = vec![
+        format!("**{stars}** · {} · {}", v.element, v.damage_type),
+        format!("Target: **{}** · Knockback: **{kb}**", v.attack_target),
+    ];
+    if let Some(g) = &v.gear {
+        lines[1].push_str(&format!(" · Exclusive Gear: *{g}*"));
+    }
+    if let Some((aname, atext)) = &v.ability {
+        if atext.is_empty() {
+            lines.push(format!("Field Ability: **{aname}**"));
+        } else {
+            lines.push(format!("Field Ability: **{aname}** — {}", trunc(atext, 220)));
+        }
+    }
+    let mut main = CreateEmbed::new()
+        .title(&v.name)
+        .url(&v.url)
+        .description(lines.join("\n"))
+        .colour(colour)
+        .footer(CreateEmbedFooter::new("Costume skills shown at +5 with Potential · DotGG / BD2 Wiki"));
+    if let Some(img) = &v.image { main = main.image(img); }
+
+    let costumes = &v.costumes[..v.costumes.len().min(9)];
+    let overhead: usize = costumes
+        .iter()
+        .map(|c| c.costume_name.chars().count() + c.skill_name.chars().count() + c.range_grid.chars().count() + c.meta.chars().count() + 16)
+        .sum();
+    let text_budget = 5200usize.saturating_sub(overhead).max(800);
+    let lens: Vec<usize> = costumes.iter().map(|c| c.desc.chars().count()).collect();
+    let caps = budget_lengths(&lens, text_budget);
+
+    let mut out = vec![main];
+    for (c, cap) in costumes.iter().zip(caps) {
+        let mut body = trunc(&c.desc, cap.min(3000));
+        if !c.range_grid.is_empty() {
+            body.push_str("\n\n");
+            body.push_str(&c.range_grid);
+        }
+        if !c.meta.is_empty() {
+            body.push_str(&format!("\n\n*{}*", c.meta));
+        }
+        let mut e = CreateEmbed::new()
+            .title(format!("{} — {}", c.costume_name, c.skill_name))
+            .description(body)
+            .colour(colour);
+        if let Some(img) = &c.image { e = e.thumbnail(img); }
         out.push(e);
     }
     out.truncate(10);
