@@ -135,6 +135,17 @@ const LISTS: &[TierListInfo] = &[
         table: "```\nTier     | Fleet Roles Rated\n---------+----------------------------------------------\nTEX      | Meta-defining UR / DR carries & buffers\nT0–T1    | Endgame Ch.14–15 & Operation Siren staples\nT2–T4    | Solid / niche ships & faction fleet fillers\n```",
         extra_links: "• [EN Community Tier List (ECTL)](https://slaimuda.github.io/ectl/)\n• [Samheart's Equipment & Fleet Guide](https://samheart564.github.io/ECGC/equipment)\n• [Azur Lane Wiki (Koumakan)](https://azurlane.koumakan.jp/wiki/Azur_Lane_Wiki)",
     },
+    TierListInfo {
+        key: "nte",
+        title: "Neverness to Everness (NTE) — Tier List (Prydwen)",
+        url: "https://www.prydwen.gg/neverness-to-everness/tier-list",
+        source: "Prydwen.gg",
+        colour: 0xFF4F9A,
+        image: "https://cdn.prydwen.gg/images/socials/social_nte.jpg",
+        summary: "The reference **Neverness to Everness (NTE)** tier list by [Prydwen](https://www.prydwen.gg/neverness-to-everness/tier-list), split by Damage, Hybrid and Support roles.",
+        table: "```\nTier     | Roles Rated\n---------+----------------------------------------------\nT0–T0.5  | Apex (Damage, Hybrid, Support at A0)\nT1–T1.5  | Strong endgame performers & niche cores\nT2–T3    | Situational / high-awakening picks\n```",
+        extra_links: "• [Prydwen NTE Tier List](https://www.prydwen.gg/neverness-to-everness/tier-list)\n• [Prydwen NTE Team Tier List](https://www.prydwen.gg/neverness-to-everness/team-tier-list)\n• [nanoka.cc NTE Database](https://nte.nanoka.cc/)",
+    },
 ];
 
 pub fn embed_for(game: &str) -> Option<CreateEmbed> {
@@ -155,8 +166,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn all_eleven_games_have_tier_lists() {
-        for g in ["fgo", "nikke", "bluearchive", "zzz", "bd2", "genshin", "hsr", "wuwa", "arknights", "endfield", "azurlane"] {
+    fn all_twelve_games_have_tier_lists() {
+        for g in ["fgo", "nikke", "bluearchive", "zzz", "bd2", "genshin", "hsr", "wuwa", "arknights", "endfield", "azurlane", "nte"] {
             assert!(embed_for(g).is_some(), "missing tier list for {g}");
         }
     }

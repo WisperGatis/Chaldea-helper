@@ -46,7 +46,7 @@ cp .env.example .env   # then edit it
 | `BLACKMOD_VERSION_REGEX` | no | Regex, **first capture group** = version. Default matches `Version 2.x.x`. Check it against the real page! |
 | `CHECK_INTERVAL_HOURS` | no | Default `3` (decimals OK) |
 | `ATLAS_CHECK` | no | Default `true` |
-| `ENABLE_COMMANDS` | no | Default `true`. Enables `/servant`, `/nikke`, `/student`, `/agent`, `/bd2`, `/genshin`, `/hsr`, `/resonator`, `/arknights`, `/endfield`, `/weapon` and `/tier-list` (keeps a gateway connection open) |
+| `ENABLE_COMMANDS` | no | Default `true`. Enables `/servant`, `/nikke`, `/student`, `/agent`, `/bd2`, `/genshin`, `/hsr`, `/resonator`, `/arknights`, `/endfield`, `/azurlane`, `/nte`, `/weapon` and `/tier-list` (keeps a gateway connection open) |
 | `NIKKE_CHECK` | no | Default `true` |
 | `NIKKE_API_URL` | no | Default `https://nikke-api.pages.dev` (data source for `/nikke`) |
 | `SCHALEDB_URL` | no | Default `https://schaledb.com` (data source for `/student`) |
@@ -58,6 +58,8 @@ cp .env.example .env   # then edit it
 | `ARKNIGHTS_API_URL` | no | Default `ArknightsAssets/ArknightsGamedata` EN excel base URL (data source for `/arknights`) |
 | `ARKNIGHTS_IMG_URL` | no | Default `yuanyan3060/ArknightsGameResource` base URL (icons & portraits for `/arknights`) |
 | `ENDFIELD_API_URL` | no | Default `https://api.dotgg.gg` (data source for `/endfield` & `/weapon endfield`) |
+| `AZURLANE_API_URL` | no | Default `AzurAPI/azurapi-js-setup` base URL (data source for `/azurlane` & `/weapon azurlane`) |
+| `NTE_API_URL` | no | Default `https://static.nanoka.cc` (data source for `/nte` & `/weapon nte`) |
 | `RESET_REMINDERS`, `RESET_GAMES`, `FGO_RESET_UTC`, `NIKKE_RESET_UTC`, `RESET_WARN_MINUTES` | no | See *Daily reset reminders* |
 | `PING_ROLE_ID` | no | Role to ping on update |
 | `STATE_PATH` | no | Default `state.json` |
@@ -129,19 +131,26 @@ Same idea for **Azur Lane**: start typing (`new jersey`, `agir`, `enterprise`, `
 
 Data and images come from [AzurAPI](https://github.com/AzurAPI/azurapi-js-setup) / [Koumakan Wiki](https://azurlane.koumakan.jp) (unofficial, free, non-commercial; game content © Manjuu / Yongshi / Yostar). Point `AZURLANE_API_URL` at a mirror to switch.
 
-## `/weapon <wuwa|genshin|hsr|zzz|endfield|azurlane> <name>`
+## `/nte <name>`
 
-Weapon, Light Cone, W-Engine and Equipment lookup separated by game (all with autocomplete, max-level stats, passive scaling and official icons):
+Same idea for **Neverness to Everness (NTE)**: start typing (`sakiri`, `nanally`, `shinku`, `早霧`…) and autocomplete lists matching characters. The reply shows the splash art, rarity, attribute, faction, Esper ability, tags, max-level stats, Normal Attack, Skill, Ultimate, QTE and Passives / Life Skill.
+
+Data and images come from [nanoka.cc](https://nte.nanoka.cc) (unofficial, free, non-commercial; game content © Hotta Studio / Perfect World). Point `NTE_API_URL` at a mirror to switch.
+
+## `/weapon <wuwa|genshin|hsr|zzz|endfield|azurlane|nte> <name>`
+
+Weapon, Light Cone, W-Engine, Arc and Equipment lookup separated by game (all with autocomplete, max-level stats, passive scaling and official icons):
 - `/weapon wuwa <name>` — Wuthering Waves weapons (Lv.90 stats, R1 → R5)
 - `/weapon genshin <name>` — Genshin Impact weapons (Lv.90 stats, R1 & R5)
 - `/weapon hsr <name>` — Honkai: Star Rail Light Cones (Lv.80 HP/ATK/DEF, S1 → S5)
 - `/weapon zzz <name>` — Zenless Zone Zero W-Engines (Lv.60 stats, U1 & U5)
 - `/weapon endfield <name>` — Arknights: Endfield weapons (Lv.90 ATK, weapon skills Lv.1 → Lv.9)
 - `/weapon azurlane <name>` — Azur Lane equipment / gear (max tier stats, damage/RoF & icon)
+- `/weapon nte <name>` — Neverness to Everness Arcs (Lv.80 stats, effect Lv.1 → Lv.5 & icon)
 
 ## `/tier-list <game>`
 
-Shows a summary card with a clickable link, mode/tier overview table, extra resources and banner image pointing to the most reputable community tier list for all 11 supported games (FGO, NIKKE, Blue Archive, ZZZ, Brown Dust 2, Genshin Impact, HSR, Wuthering Waves, Arknights, Arknights: Endfield, Azur Lane).
+Shows a summary card with a clickable link, mode/tier overview table, extra resources and banner image pointing to the most reputable community tier list for all 12 supported games (FGO, NIKKE, Blue Archive, ZZZ, Brown Dust 2, Genshin Impact, HSR, Wuthering Waves, Arknights, Arknights: Endfield, Azur Lane, Neverness to Everness).
 
 ## Requirements
 

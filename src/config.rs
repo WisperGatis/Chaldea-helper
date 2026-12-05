@@ -30,6 +30,7 @@ pub struct Config {
     pub arknights_img: String,
     pub endfield_api: String,
     pub azurlane_api: String,
+    pub nte_api: String,
     pub nikke_bundle_id: String,
     pub nikke_country: String,
     pub reset_games: Vec<ResetGame>,
@@ -136,6 +137,7 @@ impl Config {
                 .unwrap_or_else(|| "https://raw.githubusercontent.com/AzurAPI/azurapi-js-setup/master".into())
                 .trim_end_matches('/')
                 .to_string(),
+            nte_api: var("NTE_API_URL").unwrap_or_else(|| "https://static.nanoka.cc".into()).trim_end_matches('/').to_string(),
             nikke_bundle_id: var("NIKKE_BUNDLE_ID").unwrap_or_else(|| "com.proximabeta.nikke".into()),
             nikke_country: var("NIKKE_STORE_COUNTRY").unwrap_or_else(|| "us".into()),
             reset_games,
