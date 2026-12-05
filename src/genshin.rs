@@ -1,14 +1,16 @@
-//! Genshin Impact character data from nanoka.cc (English text, portraits, icons, multi-lang search).
+//! Genshin Impact character & weapon data from nanoka.cc (English text, portraits, icons, multi-lang search).
 use crate::search::{normalize, words_of, Searchable};
 use anyhow::{anyhow, Context, Result};
 use regex::Regex;
 use reqwest::Client;
 use serde_json::Value;
+use tracing::warn;
 
 #[derive(Default)]
 pub struct GenshinIndex {
     pub version: String,
     pub chars: Vec<GenshinEntry>,
+    pub weapons: Vec<GenshinWeaponEntry>,
 }
 
 pub struct GenshinEntry {
@@ -29,6 +31,38 @@ impl Searchable for GenshinEntry {
     fn haystack(&self) -> &str { &self.haystack }
     fn name_norm(&self) -> &str { &self.name_norm }
     fn order(&self) -> u64 { self.order }
+}
+
+pub struct GenshinWeaponEntry {
+    pub id: String,
+    pub name: String,
+    pub jp_name: Option<String>,
+    pub rarity: u8,
+    pub weapon_type: &'static str,
+    order: u64,
+    haystack: String,
+    words: Vec<String>,
+    name_norm: String,
+}
+
+impl Searchable for GenshinWeaponEntry {
+    fn words(&self) -> &[String] { &self.words }
+    fn haystack(&self) -> &str { &self.haystack }
+    fn name_norm(&self) -> &str { &self.name_norm }
+    fn order(&self) -> u64 { self.order }
+}
+
+pub struct GenshinWeaponView {
+    pub name: String,
+    pub jp_name: Option<String>,
+    pub url: String,
+    pub rarity: u8,
+    pub weapon_type: &'static str,
+    pub stats: String,
+    pub passive_name: String,
+    pub passive_desc: String,
+    pub lore: String,
+    pub icon: Option<String>,
 }
 
 pub struct Skill {
@@ -145,6 +179,39 @@ fn parse_chars(v: &Value) -> Result<Vec<GenshinEntry>> {
     Ok(out)
 }
 
+fn parse_weapons(v: &Value) -> Result<Vec<GenshinWeaponEntry>> {
+    let obj = v.as_object().context("genshin weapon list was not a JSON object")?;
+    let mut out = Vec::with_capacity(obj.len());
+    for (id, w) in obj {
+        if w["skin"].as_bool().unwrap_or(false) {
+            continue;
+        }
+        let name = st(&w["en"]).to_string();
+        if name.is_empty() {
+            continue;
+        }
+        let ja = st(&w["ja"]);
+        let zh = st(&w["zh"]);
+        let ko = st(&w["ko"]);
+        let rarity = w["rank"].as_u64().unwrap_or(4) as u8;
+        let weapon_type = weapon_label(st(&w["type"]));
+        let order = (rarity as u64) * 100_000_000 + id.parse::<u64>().unwrap_or(0);
+        let text = format!("{name} {ja} {zh} {ko} {weapon_type} {rarity}star");
+        out.push(GenshinWeaponEntry {
+            id: id.clone(),
+            order,
+            words: words_of(&text),
+            haystack: normalize(&text),
+            name_norm: normalize(&name),
+            name,
+            jp_name: if ja.is_empty() { None } else { Some(ja.to_string()) },
+            rarity,
+            weapon_type,
+        });
+    }
+    Ok(out)
+}
+
 pub async fn fetch_index(http: &Client, base: &str) -> Result<GenshinIndex> {
     let manifest: Value = http
         .get(format!("{base}/manifest.json"))
@@ -158,12 +225,26 @@ pub async fn fetch_index(http: &Client, base: &str) -> Result<GenshinIndex> {
         .ok_or_else(|| anyhow!("no gi version in nanoka manifest"))?
         .to_string();
 
-    let v: Value = http
-        .get(format!("{base}/gi/{version}/character.json"))
-        .send().await?.error_for_status()?
-        .json().await.context("genshin character list was not JSON")?;
-    let chars = parse_chars(&v)?;
-    Ok(GenshinIndex { version, chars })
+    let chars_fut = async {
+        http.get(format!("{base}/gi/{version}/character.json"))
+            .send().await?.error_for_status()?
+            .json::<Value>().await.context("genshin character list was not JSON")
+    };
+    let weps_fut = async {
+        http.get(format!("{base}/gi/{version}/weapon.json"))
+            .send().await?.error_for_status()?
+            .json::<Value>().await.context("genshin weapon list was not JSON")
+    };
+    let (chars_res, weps_res) = tokio::join!(chars_fut, weps_fut);
+    let chars = parse_chars(&chars_res?)?;
+    let weapons = match weps_res.and_then(|v| parse_weapons(&v)) {
+        Ok(w) => w,
+        Err(e) => {
+            warn!("genshin weapon list load failed: {e:#}");
+            Vec::new()
+        }
+    };
+    Ok(GenshinIndex { version, chars, weapons })
 }
 
 struct Cleaner {
@@ -357,6 +438,150 @@ pub async fn fetch_view(
     Ok(Some(parse_view(base, id, &c, jp_name)))
 }
 
+fn stat_prop_label(key: &str) -> (&'static str, bool) {
+    match key {
+        "fight_prop_critical" => ("CRIT Rate", true),
+        "fight_prop_critical_hurt" => ("CRIT DMG", true),
+        "fight_prop_attack_percent" => ("ATK", true),
+        "fight_prop_hp_percent" => ("HP", true),
+        "fight_prop_defense_percent" => ("DEF", true),
+        "fight_prop_charge_efficiency" => ("Energy Recharge", true),
+        "fight_prop_element_mastery" => ("Elemental Mastery", false),
+        "fight_prop_physical_add_hurt" => ("Physical DMG Bonus", true),
+        _ => ("Substat", true),
+    }
+}
+
+fn format_weapon_stats(w: &Value) -> String {
+    let Some(sm) = w["stats_modifier"].as_object() else {
+        return String::new();
+    };
+    let Some(atk_obj) = sm.get("atk") else {
+        return String::new();
+    };
+    let Some(atk_base) = atk_obj["base"].as_f64() else {
+        return String::new();
+    };
+    let Some(levels) = atk_obj["levels"].as_object() else {
+        return String::new();
+    };
+    let Some((max_lv, atk_mult)) = levels
+        .get("90")
+        .and_then(|v| v.as_f64())
+        .map(|m| (90u32, m))
+        .or_else(|| {
+            levels
+                .iter()
+                .filter_map(|(k, v)| Some((k.parse::<u32>().ok()?, v.as_f64()?)))
+                .max_by_key(|(lv, _)| *lv)
+        })
+    else {
+        return String::new();
+    };
+    let asc_bonus = w["ascension"]
+        .as_object()
+        .and_then(|m| {
+            m.get("6").or_else(|| {
+                m.iter()
+                    .filter_map(|(k, v)| Some((k.parse::<u32>().ok()?, v)))
+                    .max_by_key(|(k, _)| *k)
+                    .map(|(_, v)| v)
+            })
+        })
+        .and_then(|a| a["fight_prop_base_attack"].as_f64())
+        .unwrap_or(0.0);
+    let atk = (atk_base * atk_mult + asc_bonus).round() as i64;
+
+    let lv_key = max_lv.to_string();
+    let sub_part = sm.iter().find(|(k, _)| k.as_str() != "atk").and_then(|(k, v)| {
+        let base = v["base"].as_f64()?;
+        let mult = v["levels"]
+            .as_object()
+            .and_then(|m| {
+                m.get(&lv_key).and_then(|x| x.as_f64()).or_else(|| {
+                    m.iter()
+                        .filter_map(|(lk, lv)| Some((lk.parse::<u32>().ok()?, lv.as_f64()?)))
+                        .max_by_key(|(lv, _)| *lv)
+                        .map(|(_, m)| m)
+                })
+            })
+            .unwrap_or(1.0);
+        let raw = base * mult;
+        let (label, is_pct) = stat_prop_label(k);
+        if is_pct {
+            Some(format!("**{label} {:.1}%**", raw * 100.0))
+        } else {
+            Some(format!("**{label} {}**", raw.round() as i64))
+        }
+    });
+
+    match sub_part {
+        Some(sub) => format!("Lv.{max_lv}: **Base ATK {atk}** · {sub}"),
+        None => format!("Lv.{max_lv}: **Base ATK {atk}**"),
+    }
+}
+
+fn parse_weapon_view(base: &str, id: &str, w: &Value, jp_name: Option<String>) -> GenshinWeaponView {
+    let cleaner = Cleaner::new();
+    let name = st(&w["name"]).to_string();
+    let rarity = w["rarity"].as_u64().or_else(|| w["rank"].as_u64()).unwrap_or(4) as u8;
+    let weapon_type = weapon_label(
+        w["weapon_type"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| st(&w["type"])),
+    );
+    let stats = format_weapon_stats(w);
+
+    let r1 = &w["refinement"]["1"];
+    let r5 = &w["refinement"]["5"];
+    let passive_name = st(&r1["name"]).to_string();
+    let r1_desc = cleaner.clean(st(&r1["desc"]));
+    let r5_desc = cleaner.clean(st(&r5["desc"]));
+    let passive_desc = if !r5_desc.is_empty() && r5_desc != r1_desc {
+        format!("**R1:** {r1_desc}\n\n**R5:** {r5_desc}")
+    } else {
+        r1_desc
+    };
+
+    let lore = cleaner.clean(st(&w["desc"]));
+    let icon = w["icon"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map(|s| format!("{base}/assets/gi/{s}.webp"));
+
+    GenshinWeaponView {
+        name,
+        jp_name,
+        url: format!("https://gi.nanoka.cc/weapon/{id}"),
+        rarity,
+        weapon_type,
+        stats,
+        passive_name,
+        passive_desc,
+        lore,
+        icon,
+    }
+}
+
+pub async fn fetch_weapon_view(
+    http: &Client,
+    base: &str,
+    version: &str,
+    id: &str,
+    jp_name: Option<String>,
+) -> Result<Option<GenshinWeaponView>> {
+    let r = http
+        .get(format!("{base}/gi/{version}/en/weapon/{id}.json"))
+        .send()
+        .await?;
+    if r.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    let w: Value = r.error_for_status()?.json().await.context("genshin weapon detail was not JSON")?;
+    Ok(Some(parse_weapon_view(base, id, &w, jp_name)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -375,8 +600,9 @@ mod tests {
         let http = Client::new();
         let base = "https://static.nanoka.cc";
         let idx = fetch_index(&http, base).await.unwrap();
-        println!("GI {} -> {} chars", idx.version, idx.chars.len());
+        println!("GI {} -> {} chars, {} weapons", idx.version, idx.chars.len(), idx.weapons.len());
         assert!(idx.chars.len() > 100);
+        assert!(idx.weapons.len() > 150);
         for q in ["furina", "raiden", "フリーナ", "traveler pyro", ""] {
             let r: Vec<_> = search(&idx.chars, q, 6)
                 .iter()
@@ -392,6 +618,16 @@ mod tests {
         for sk in &v.skills {
             assert!(!raw_tag.is_match(&sk.desc), "raw tag in {}: {}", sk.name, sk.desc);
             println!("  [{}] {} | {} (len={})", sk.label, sk.name, sk.meta, sk.desc.chars().count());
+        }
+        for q in ["aquila", "mistsplitter"] {
+            let w = search(&idx.weapons, q, 1)[0];
+            let wv = fetch_weapon_view(&http, base, &idx.version, &w.id, w.jp_name.clone()).await.unwrap().unwrap();
+            println!("=== WEAPON {} | ★{} {} | {} ===", wv.name, wv.rarity, wv.weapon_type, wv.stats);
+            assert_eq!(wv.rarity, 5);
+            assert_eq!(wv.weapon_type, "Sword");
+            assert!(!wv.stats.is_empty());
+            assert!(!wv.passive_desc.is_empty());
+            assert!(!raw_tag.is_match(&wv.passive_desc), "raw tag in {}: {}", wv.name, wv.passive_desc);
         }
     }
 }

@@ -1,15 +1,17 @@
-//! Honkai: Star Rail character data from nanoka.cc (English text, portraits, icons, multi-lang search).
+//! Honkai: Star Rail character & Light Cone data from nanoka.cc (English text, portraits, icons, multi-lang search).
 use crate::search::{normalize, words_of, Searchable};
 use anyhow::{anyhow, Context, Result};
 use regex::Regex;
 use reqwest::Client;
 use serde_json::Value;
 use std::collections::HashMap;
+use tracing::warn;
 
 #[derive(Default)]
 pub struct HsrIndex {
     pub version: String,
     pub chars: Vec<HsrEntry>,
+    pub lightcones: Vec<LightConeEntry>,
 }
 
 pub struct HsrEntry {
@@ -30,6 +32,38 @@ impl Searchable for HsrEntry {
     fn haystack(&self) -> &str { &self.haystack }
     fn name_norm(&self) -> &str { &self.name_norm }
     fn order(&self) -> u64 { self.order }
+}
+
+pub struct LightConeEntry {
+    pub id: String,
+    pub name: String,
+    pub jp_name: Option<String>,
+    pub rarity: u8,
+    pub path: &'static str,
+    order: u64,
+    haystack: String,
+    words: Vec<String>,
+    name_norm: String,
+}
+
+impl Searchable for LightConeEntry {
+    fn words(&self) -> &[String] { &self.words }
+    fn haystack(&self) -> &str { &self.haystack }
+    fn name_norm(&self) -> &str { &self.name_norm }
+    fn order(&self) -> u64 { self.order }
+}
+
+pub struct LightConeView {
+    pub name: String,
+    pub jp_name: Option<String>,
+    pub url: String,
+    pub rarity: u8,
+    pub path: &'static str,
+    pub stats: String,
+    pub passive_name: String,
+    pub passive_desc: String,
+    pub lore: String,
+    pub image: String,
 }
 
 pub struct Skill {
@@ -60,8 +94,9 @@ fn st(v: &Value) -> &str {
 
 fn rarity_num(s: &str) -> u8 {
     match s {
-        "CombatPowerAvatarRarityType5" => 5,
-        "CombatPowerAvatarRarityType4" => 4,
+        "CombatPowerAvatarRarityType5" | "CombatPowerLightconeRarity5" => 5,
+        "CombatPowerAvatarRarityType4" | "CombatPowerLightconeRarity4" => 4,
+        "CombatPowerLightconeRarity3" => 3,
         _ => 4,
     }
 }
@@ -154,6 +189,36 @@ fn parse_chars(v: &Value) -> Result<Vec<HsrEntry>> {
     Ok(out)
 }
 
+fn parse_lightcones(v: &Value) -> Result<Vec<LightConeEntry>> {
+    let obj = v.as_object().context("hsr lightcone list was not a JSON object")?;
+    let mut out = Vec::with_capacity(obj.len());
+    for (id, lc) in obj {
+        let name = strip_ruby(st(&lc["en"]));
+        if name.is_empty() {
+            continue;
+        }
+        let ja_clean = strip_ruby(st(&lc["ja"]));
+        let zh = strip_ruby(st(&lc["zh"]));
+        let ko = strip_ruby(st(&lc["ko"]));
+        let rarity = rarity_num(st(&lc["rank"]));
+        let path = path_label(st(&lc["baseType"]));
+        let order = (rarity as u64) * 100_000_000 + id.parse::<u64>().unwrap_or(0);
+        let text = format!("{name} {ja_clean} {zh} {ko} {path} {rarity}star");
+        out.push(LightConeEntry {
+            id: id.clone(),
+            order,
+            words: words_of(&text),
+            haystack: normalize(&text),
+            name_norm: normalize(&name),
+            name,
+            jp_name: if ja_clean.is_empty() { None } else { Some(ja_clean) },
+            rarity,
+            path,
+        });
+    }
+    Ok(out)
+}
+
 pub async fn fetch_index(http: &Client, base: &str) -> Result<HsrIndex> {
     let manifest: Value = http
         .get(format!("{base}/manifest.json"))
@@ -167,12 +232,26 @@ pub async fn fetch_index(http: &Client, base: &str) -> Result<HsrIndex> {
         .ok_or_else(|| anyhow!("no hsr version in nanoka manifest"))?
         .to_string();
 
-    let v: Value = http
-        .get(format!("{base}/hsr/{version}/character.json"))
-        .send().await?.error_for_status()?
-        .json().await.context("hsr character list was not JSON")?;
-    let chars = parse_chars(&v)?;
-    Ok(HsrIndex { version, chars })
+    let chars_fut = async {
+        http.get(format!("{base}/hsr/{version}/character.json"))
+            .send().await?.error_for_status()?
+            .json::<Value>().await.context("hsr character list was not JSON")
+    };
+    let lcs_fut = async {
+        http.get(format!("{base}/hsr/{version}/lightcone.json"))
+            .send().await?.error_for_status()?
+            .json::<Value>().await.context("hsr lightcone list was not JSON")
+    };
+    let (chars_res, lcs_res) = tokio::join!(chars_fut, lcs_fut);
+    let chars = parse_chars(&chars_res?)?;
+    let lightcones = match lcs_res.and_then(|v| parse_lightcones(&v)) {
+        Ok(l) => l,
+        Err(e) => {
+            warn!("hsr lightcone list load failed: {e:#}");
+            Vec::new()
+        }
+    };
+    Ok(HsrIndex { version, chars, lightcones })
 }
 
 struct Formatter {
@@ -198,6 +277,21 @@ impl Formatter {
         s.trim().to_string()
     }
 
+    fn format_num(val: f64, spec: &str, is_pct: bool) -> String {
+        let scaled = if is_pct { val * 100.0 } else { val };
+        let formatted = match spec {
+            "i" => format!("{}", scaled.round() as i64),
+            "f1" => format!("{scaled:.1}"),
+            "f2" => format!("{scaled:.2}"),
+            _ => format!("{scaled:.1}"),
+        };
+        if is_pct {
+            format!("{formatted}%")
+        } else {
+            formatted
+        }
+    }
+
     fn format(&self, raw: &str, params: &[f64]) -> String {
         let s = raw.replace("\\n", "\n").replace("{NICKNAME}", "Trailblazer");
         let s = self.ruby_re.replace_all(&s, "");
@@ -208,18 +302,30 @@ impl Formatter {
                 return caps[0].to_string();
             };
             let is_pct = &caps[3] == "%";
-            let scaled = if is_pct { val * 100.0 } else { val };
-            let formatted = match &caps[2] {
-                "i" => format!("{}", scaled.round() as i64),
-                "f1" => format!("{scaled:.1}"),
-                "f2" => format!("{scaled:.2}"),
-                _ => format!("{scaled:.1}"),
+            format!("**{}**", Self::format_num(val, &caps[2], is_pct))
+        });
+        let s = self.tag_re.replace_all(&s, "");
+        s.trim().to_string()
+    }
+
+    fn format_range(&self, raw: &str, p1: &[f64], p5: &[f64]) -> String {
+        let s = raw.replace("\\n", "\n").replace("{NICKNAME}", "Trailblazer");
+        let s = self.ruby_re.replace_all(&s, "");
+        let s = self.gender_re.replace_all(&s, "$1/$2");
+        let s = self.param_re.replace_all(&s, |caps: &regex::Captures| {
+            let idx = caps[1].parse::<usize>().ok().and_then(|n| n.checked_sub(1));
+            let Some(&v1) = idx.and_then(|i| p1.get(i)) else {
+                return caps[0].to_string();
             };
-            if is_pct {
-                format!("**{formatted}%**")
-            } else {
-                format!("**{formatted}**")
+            let is_pct = &caps[3] == "%";
+            let s1 = Self::format_num(v1, &caps[2], is_pct);
+            if let Some(&v5) = idx.and_then(|i| p5.get(i)) {
+                let s5 = Self::format_num(v5, &caps[2], is_pct);
+                if s5 != s1 {
+                    return format!("**{s1} → {s5}**");
+                }
             }
+            format!("**{s1}**")
         });
         let s = self.tag_re.replace_all(&s, "");
         s.trim().to_string()
@@ -450,6 +556,64 @@ pub async fn fetch_view(
     Ok(Some(parse_view(base, id, &c, jp_name)))
 }
 
+fn format_lc_stats(stats: &Value) -> String {
+    let Some(s) = stats.as_array().and_then(|a| a.last()) else {
+        return String::new();
+    };
+    let lv = s["max_level"].as_u64().unwrap_or(80);
+    let step = lv.saturating_sub(1) as f64;
+    let hp = (s["base_hp"].as_f64().unwrap_or(0.0) + s["base_hp_add"].as_f64().unwrap_or(0.0) * step).round() as i64;
+    let atk = (s["base_attack"].as_f64().unwrap_or(0.0) + s["base_attack_add"].as_f64().unwrap_or(0.0) * step).round() as i64;
+    let def = (s["base_defence"].as_f64().unwrap_or(0.0) + s["base_defence_add"].as_f64().unwrap_or(0.0) * step).round() as i64;
+    format!("Lv.{lv}: **HP {hp}** · **ATK {atk}** · **DEF {def}**")
+}
+
+fn parse_lightcone_view(base: &str, id: &str, lc: &Value, jp_name: Option<String>) -> LightConeView {
+    let fmt = Formatter::new();
+    let name = fmt.clean_plain(st(&lc["name"]));
+    let rarity = rarity_num(st(&lc["rarity"]));
+    let path = path_label(st(&lc["base_type"]));
+    let stats = format_lc_stats(&lc["stats"]);
+
+    let r = &lc["refinements"];
+    let passive_name = fmt.clean_plain(st(&r["name"]));
+    let p1 = params_for_level(r, "1");
+    let p5 = params_for_level(r, "5");
+    let passive_desc = fmt.format_range(st(&r["desc"]), &p1, &p5);
+    let lore = fmt.clean_plain(st(&lc["desc"]));
+
+    LightConeView {
+        name,
+        jp_name,
+        url: format!("https://hsr.nanoka.cc/lightcone/{id}"),
+        rarity,
+        path,
+        stats,
+        passive_name,
+        passive_desc,
+        lore,
+        image: format!("{base}/assets/hsr/lightconemaxfigures/{id}.webp"),
+    }
+}
+
+pub async fn fetch_lightcone_view(
+    http: &Client,
+    base: &str,
+    version: &str,
+    id: &str,
+    jp_name: Option<String>,
+) -> Result<Option<LightConeView>> {
+    let r = http
+        .get(format!("{base}/hsr/{version}/en/lightcone/{id}.json"))
+        .send()
+        .await?;
+    if r.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    let lc: Value = r.error_for_status()?.json().await.context("hsr lightcone detail was not JSON")?;
+    Ok(Some(parse_lightcone_view(base, id, &lc, jp_name)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -463,6 +627,10 @@ mod tests {
             fmt.format(raw, &[2.4, 12.5, 3.0]),
             "Deals **240%** ATK DMG and boosts SPD by **12.5** for **3** turns (Bonus)."
         );
+        assert_eq!(
+            fmt.format_range("CRIT DMG +#1[i]% for #2[i] turns.", &[0.36, 2.0], &[0.60, 2.0]),
+            "CRIT DMG +**36% → 60%** for **2** turns."
+        );
     }
 
     #[tokio::test]
@@ -471,8 +639,9 @@ mod tests {
         let http = Client::new();
         let base = "https://static.nanoka.cc";
         let idx = fetch_index(&http, base).await.unwrap();
-        println!("HSR {} -> {} chars", idx.version, idx.chars.len());
+        println!("HSR {} -> {} chars, {} lightcones", idx.version, idx.chars.len(), idx.lightcones.len());
         assert!(idx.chars.len() > 70);
+        assert!(idx.lightcones.len() > 80);
         for q in ["acheron", "firefly", "stelle", "aglaea", "黄泉", ""] {
             let r: Vec<_> = search(&idx.chars, q, 6)
                 .iter()
@@ -491,5 +660,11 @@ mod tests {
                 println!("  [{}] {} | {} (len={})", sk.label, sk.name, sk.meta, sk.desc.chars().count());
             }
         }
+        let lc = search(&idx.lightcones, "along the passing shore", 1)[0];
+        let lcv = fetch_lightcone_view(&http, base, &idx.version, &lc.id, lc.jp_name.clone()).await.unwrap().unwrap();
+        println!("=== LIGHT CONE {} | ★{} {} | {} ===", lcv.name, lcv.rarity, lcv.path, lcv.stats);
+        assert!(!lcv.stats.is_empty());
+        assert!(!lcv.passive_desc.is_empty());
+        assert!(!raw_tag.is_match(&lcv.passive_desc), "raw tag in {}: {}", lcv.name, lcv.passive_desc);
     }
 }

@@ -12,6 +12,7 @@ mod reset;
 mod search;
 mod sources;
 mod state;
+mod tierlist;
 mod wuwa;
 mod zzz;
 
@@ -141,7 +142,7 @@ async fn refresh_agents(http: reqwest::Client, base: String, out: Arc<RwLock<zzz
     loop {
         let wait = match zzz::fetch_index(&http, &base).await {
             Ok(idx) => {
-                info!("loaded {} zzz agents (v{})", idx.agents.len(), idx.version);
+                info!("loaded {} zzz agents and {} w-engines (v{})", idx.agents.len(), idx.wengines.len(), idx.version);
                 *out.write().unwrap() = idx;
                 Duration::from_secs(6 * 3600)
             }
@@ -175,7 +176,7 @@ async fn refresh_genshin(http: reqwest::Client, base: String, out: Arc<RwLock<ge
     loop {
         let wait = match genshin::fetch_index(&http, &base).await {
             Ok(idx) => {
-                info!("loaded {} genshin characters (v{})", idx.chars.len(), idx.version);
+                info!("loaded {} genshin characters and {} weapons (v{})", idx.chars.len(), idx.weapons.len(), idx.version);
                 *out.write().unwrap() = idx;
                 Duration::from_secs(6 * 3600)
             }
@@ -192,7 +193,7 @@ async fn refresh_hsr(http: reqwest::Client, base: String, out: Arc<RwLock<hsr::H
     loop {
         let wait = match hsr::fetch_index(&http, &base).await {
             Ok(idx) => {
-                info!("loaded {} hsr characters (v{})", idx.chars.len(), idx.version);
+                info!("loaded {} hsr characters and {} light cones (v{})", idx.chars.len(), idx.lightcones.len(), idx.version);
                 *out.write().unwrap() = idx;
                 Duration::from_secs(6 * 3600)
             }

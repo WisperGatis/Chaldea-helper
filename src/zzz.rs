@@ -1,4 +1,4 @@
-//! Zenless Zone Zero agent data from nanoka.cc (English text, icons, portraits, multi-lang search).
+//! Zenless Zone Zero agent & W-Engine data from nanoka.cc (English text, icons, portraits, multi-lang search).
 use crate::search::{normalize, words_of, Searchable};
 use anyhow::{anyhow, Context, Result};
 use regex::Regex;
@@ -11,6 +11,7 @@ use tracing::warn;
 pub struct ZzzIndex {
     pub version: String,
     pub agents: Vec<AgentEntry>,
+    pub wengines: Vec<WEngineEntry>,
     pub nouns: HashMap<String, String>,
 }
 
@@ -32,6 +33,39 @@ impl Searchable for AgentEntry {
     fn haystack(&self) -> &str { &self.haystack }
     fn name_norm(&self) -> &str { &self.name_norm }
     fn order(&self) -> u64 { self.order }
+}
+
+pub struct WEngineEntry {
+    pub id: u64,
+    pub name: String,
+    pub jp_name: Option<String>,
+    pub rank: &'static str,
+    pub specialty: &'static str,
+    order: u64,
+    haystack: String,
+    words: Vec<String>,
+    name_norm: String,
+}
+
+impl Searchable for WEngineEntry {
+    fn words(&self) -> &[String] { &self.words }
+    fn haystack(&self) -> &str { &self.haystack }
+    fn name_norm(&self) -> &str { &self.name_norm }
+    fn order(&self) -> u64 { self.order }
+}
+
+pub struct WEngineView {
+    pub name: String,
+    pub jp_name: Option<String>,
+    pub url: String,
+    pub rank: &'static str,
+    pub specialty: String,
+    pub stats: String,
+    pub talent_name: String,
+    pub talent_u1: String,
+    pub talent_u5: Option<String>,
+    pub lore: String,
+    pub icon: Option<String>,
 }
 
 pub struct Skill {
@@ -64,6 +98,7 @@ fn rank_label(rank: u64) -> &'static str {
     match rank {
         4 => "S",
         3 => "A",
+        2 => "B",
         _ => "?",
     }
 }
@@ -142,6 +177,39 @@ fn parse_agents(v: &Value) -> Result<Vec<AgentEntry>> {
     Ok(out)
 }
 
+fn parse_wengines(v: &Value) -> Result<Vec<WEngineEntry>> {
+    let obj = v.as_object().context("zzz weapon list was not a JSON object")?;
+    let mut out = Vec::with_capacity(obj.len());
+    for (k, w) in obj {
+        let Ok(id) = k.parse::<u64>() else { continue };
+        let name = st(&w["en"]).to_string();
+        if name.is_empty() {
+            continue;
+        }
+        let ja = st(&w["ja"]);
+        let zh = st(&w["zh"]);
+        let ko = st(&w["ko"]);
+        let rank_num = w["rank"].as_u64().unwrap_or(0);
+        let rank = rank_label(rank_num);
+        let specialty = specialty_label(w["type"].as_u64().unwrap_or(0));
+        let sub = st(&w["sub"]);
+        let order = rank_num * 100_000_000 + id;
+        let text = format!("{name} {ja} {zh} {ko} {specialty} {sub} {rank}-rank");
+        out.push(WEngineEntry {
+            id,
+            order,
+            words: words_of(&text),
+            haystack: normalize(&text),
+            name_norm: normalize(&name),
+            name,
+            jp_name: if ja.is_empty() { None } else { Some(ja.to_string()) },
+            rank,
+            specialty,
+        });
+    }
+    Ok(out)
+}
+
 fn parse_nouns(v: &Value) -> HashMap<String, String> {
     v.as_object()
         .map(|m| {
@@ -173,14 +241,26 @@ pub async fn fetch_index(http: &Client, base: &str) -> Result<ZzzIndex> {
             .send().await?.error_for_status()?
             .json::<Value>().await.context("zzz character list was not JSON")
     };
+    let weps_fut = async {
+        http.get(format!("{base}/zzz/{version}/weapon.json"))
+            .send().await?.error_for_status()?
+            .json::<Value>().await.context("zzz weapon list was not JSON")
+    };
     let nouns_fut = async {
         http.get(format!("{base}/zzz/{version}/en/noun.json"))
             .send().await?.error_for_status()?
             .json::<Value>().await.context("zzz noun map was not JSON")
     };
 
-    let (chars_res, nouns_res) = tokio::join!(chars_fut, nouns_fut);
+    let (chars_res, weps_res, nouns_res) = tokio::join!(chars_fut, weps_fut, nouns_fut);
     let agents = parse_agents(&chars_res?)?;
+    let wengines = match weps_res.and_then(|v| parse_wengines(&v)) {
+        Ok(w) => w,
+        Err(e) => {
+            warn!("zzz weapon list load failed: {e:#}");
+            Vec::new()
+        }
+    };
     let nouns = match nouns_res {
         Ok(v) => parse_nouns(&v),
         Err(e) => {
@@ -188,7 +268,7 @@ pub async fn fetch_index(http: &Client, base: &str) -> Result<ZzzIndex> {
             HashMap::new()
         }
     };
-    Ok(ZzzIndex { version, agents, nouns })
+    Ok(ZzzIndex { version, agents, wengines, nouns })
 }
 
 struct Cleaner {
@@ -401,6 +481,130 @@ pub async fn fetch_view(
     Ok(Some(parse_view(base, id, &c, jp_name, nouns)))
 }
 
+fn format_wengine_stats(w: &Value) -> String {
+    let Some(bp) = w["base_property"]["value"].as_f64() else {
+        return String::new();
+    };
+    let bp_name = match st(&w["base_property"]["name"]) {
+        "" => "Base ATK",
+        s => s,
+    };
+    let (max_lv, l_rate) = w["level"]
+        .as_object()
+        .and_then(|m| {
+            m.get("60")
+                .map(|v| (60u32, v["rate"].as_f64().unwrap_or(0.0)))
+                .or_else(|| {
+                    m.iter()
+                        .filter_map(|(k, v)| Some((k.parse::<u32>().ok()?, v["rate"].as_f64().unwrap_or(0.0))))
+                        .max_by_key(|(lv, _)| *lv)
+                })
+        })
+        .unwrap_or((60, 0.0));
+    let (star_rate, rand_rate) = w["stars"]
+        .as_object()
+        .and_then(|m| {
+            m.get("5").or_else(|| {
+                m.iter()
+                    .filter_map(|(k, v)| Some((k.parse::<u32>().ok()?, v)))
+                    .max_by_key(|(k, _)| *k)
+                    .map(|(_, v)| v)
+            })
+        })
+        .map(|s| {
+            (
+                s["star_rate"].as_f64().unwrap_or(0.0),
+                s["rand_rate"].as_f64().unwrap_or(0.0),
+            )
+        })
+        .unwrap_or((0.0, 0.0));
+    let atk = (bp * (1.0 + l_rate / 10000.0 + star_rate / 10000.0)).round() as i64;
+
+    let sub_part = w["rand_property"]["value"].as_f64().map(|rp| {
+        let name = match st(&w["rand_property"]["name"]) {
+            "" => "Substat",
+            s => s,
+        };
+        let raw = rp * (1.0 + rand_rate / 10000.0);
+        if st(&w["rand_property"]["format"]).contains('%') {
+            format!("**{name} {:.1}%**", raw / 100.0)
+        } else {
+            format!("**{name} {}**", raw.round() as i64)
+        }
+    });
+
+    match sub_part {
+        Some(sub) => format!("Lv.{max_lv}: **{bp_name} {atk}** · {sub}"),
+        None => format!("Lv.{max_lv}: **{bp_name} {atk}**"),
+    }
+}
+
+fn parse_wengine_view(
+    base: &str,
+    id: u64,
+    w: &Value,
+    jp_name: Option<String>,
+    nouns: &HashMap<String, String>,
+) -> WEngineView {
+    let cleaner = Cleaner::new();
+    let name = st(&w["name"]).to_string();
+    let rank = rank_label(w["rarity"].as_u64().unwrap_or(0));
+    let specialty = first_map_val(&w["weapon_type"]);
+    let stats = format_wengine_stats(w);
+
+    let t1 = &w["talents"]["1"];
+    let t5 = &w["talents"]["5"];
+    let talent_name = st(&t1["name"]).to_string();
+    let talent_u1 = cleaner.clean(st(&t1["desc"]), nouns);
+    let u5_clean = cleaner.clean(st(&t5["desc"]), nouns);
+    let talent_u5 = if !u5_clean.is_empty() && u5_clean != talent_u1 {
+        Some(u5_clean)
+    } else {
+        None
+    };
+
+    let lore = cleaner.clean(st(&w["desc"]), nouns);
+    let icon = st(&w["icon"])
+        .rsplit('/')
+        .next()
+        .filter(|s| !s.is_empty())
+        .map(|f| f.trim_end_matches(".png").trim_end_matches(".webp"))
+        .map(|stem| format!("{base}/assets/zzz/{stem}.webp"));
+
+    WEngineView {
+        name,
+        jp_name,
+        url: format!("https://zzz.nanoka.cc/weapon/{id}"),
+        rank,
+        specialty,
+        stats,
+        talent_name,
+        talent_u1,
+        talent_u5,
+        lore,
+        icon,
+    }
+}
+
+pub async fn fetch_wengine_view(
+    http: &Client,
+    base: &str,
+    version: &str,
+    id: u64,
+    jp_name: Option<String>,
+    nouns: &HashMap<String, String>,
+) -> Result<Option<WEngineView>> {
+    let r = http
+        .get(format!("{base}/zzz/{version}/en/weapon/{id}.json"))
+        .send()
+        .await?;
+    if r.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    let w: Value = r.error_for_status()?.json().await.context("zzz weapon detail was not JSON")?;
+    Ok(Some(parse_wengine_view(base, id, &w, jp_name, nouns)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -466,8 +670,9 @@ mod tests {
         let http = Client::new();
         let base = "https://static.nanoka.cc";
         let idx = fetch_index(&http, base).await.unwrap();
-        println!("ZZZ {} -> {} agents, {} nouns", idx.version, idx.agents.len(), idx.nouns.len());
+        println!("ZZZ {} -> {} agents, {} w-engines, {} nouns", idx.version, idx.agents.len(), idx.wengines.len(), idx.nouns.len());
         assert!(idx.agents.len() > 40);
+        assert!(idx.wengines.len() > 50);
         for q in ["anby", "miyabi", "星見", "billy", "anomaly", ""] {
             let r: Vec<_> = search(&idx.agents, q, 6)
                 .iter()
@@ -486,5 +691,11 @@ mod tests {
                 println!("  [{}] len={}", sk.label, sk.desc.chars().count());
             }
         }
+        let w = search(&idx.wengines, "hailstorm", 1)[0];
+        let wv = fetch_wengine_view(&http, base, &idx.version, w.id, w.jp_name.clone(), &idx.nouns).await.unwrap().unwrap();
+        println!("=== W-ENGINE {} | {}-Rank {} | {} ===", wv.name, wv.rank, wv.specialty, wv.stats);
+        assert!(!wv.stats.is_empty());
+        assert!(!wv.talent_u1.is_empty());
+        assert!(!raw_tag.is_match(&wv.talent_u1), "raw tag in {}: {}", wv.name, wv.talent_u1);
     }
 }
