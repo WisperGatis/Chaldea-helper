@@ -46,7 +46,7 @@ cp .env.example .env   # then edit it
 | `BLACKMOD_VERSION_REGEX` | no | Regex, **first capture group** = version. Default matches `Version 2.x.x`. Check it against the real page! |
 | `CHECK_INTERVAL_HOURS` | no | Default `3` (decimals OK) |
 | `ATLAS_CHECK` | no | Default `true` |
-| `ENABLE_COMMANDS` | no | Default `true`. Enables `/servant`, `/nikke`, `/student`, `/agent`, `/bd2`, `/genshin`, `/hi3`, `/hsr`, `/resonator`, `/arknights`, `/endfield`, `/azurlane`, `/nte`, `/weapon` and `/tier-list` (keeps a gateway connection open) |
+| `ENABLE_COMMANDS` | no | Default `true`. Enables `/ptn`, `/servant`, `/nikke`, `/student`, `/agent`, `/bd2`, `/genshin`, `/hi3`, `/hsr`, `/resonator`, `/arknights`, `/endfield`, `/azurlane`, `/nte`, `/weapon` and `/tier-list` (keeps a gateway connection open) |
 | `NIKKE_CHECK` | no | Default `true` |
 | `NIKKE_API_URL` | no | Default `https://nikke-api.pages.dev` (data source for `/nikke`) |
 | `SCHALEDB_URL` | no | Default `https://schaledb.com` (data source for `/student`) |
@@ -235,3 +235,7 @@ docker buildx build --platform linux/amd64,linux/arm64,linux/arm/v7 -t chaldea-h
 - Per-user `/reminders` opt-in (subscribe yourself from Discord instead of via env vars).
 - More games (the update sources and reset times are pluggable).
 - Per-source toggles and multiple channels.
+
+## `/ptn <name>`
+
+Search Path to Nowhere Sinners by name. The response includes available level 90 stats and level 1 skills from the [Path to Nowhere Wiki](https://pathtonowhere.wiki.gg/). The roster refreshes every 12 hours; the wiki is an unofficial community source.

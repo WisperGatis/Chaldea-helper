@@ -18,6 +18,7 @@ mod nikke;
 mod notify;
 mod nte;
 mod pgr;
+mod ptn;
 mod r1999;
 mod reset;
 mod search;
@@ -81,6 +82,8 @@ async fn main() -> Result<()> {
         tokio::spawn(refresh_limbus(http.clone(), cfg.limbus_api.clone(), limbus.clone()));
         let r1999 = Arc::new(RwLock::new(r1999::R1999Index::default()));
         tokio::spawn(refresh_r1999(http.clone(), cfg.r1999_api.clone(), r1999.clone()));
+        let ptn = Arc::new(RwLock::new(Vec::new()));
+        tokio::spawn(refresh_ptn(http.clone(), ptn.clone()));
         let pgr = Arc::new(RwLock::new(pgr::PgrIndex::default()));
         tokio::spawn(refresh_pgr(http.clone(), cfg.pgr_api.clone(), pgr.clone()));
         let uma = Arc::new(RwLock::new(umamusume::UmaIndex::default()));
@@ -116,6 +119,7 @@ async fn main() -> Result<()> {
             limbus,
             limbus_api: cfg.limbus_api.clone(),
             r1999,
+            ptn,
             r1999_api: cfg.r1999_api.clone(),
             pgr,
             pgr_api: cfg.pgr_api.clone(),
@@ -573,4 +577,15 @@ async fn shutdown() {
     }
     #[cfg(not(unix))]
     let _ = tokio::signal::ctrl_c().await;
+}
+
+// Keep the last good roster during transient wiki failures.
+async fn refresh_ptn(http: reqwest::Client, out: Arc<RwLock<Vec<ptn::Sinner>>>) {
+    loop {
+        let wait = match ptn::fetch_index(&http).await {
+            Ok(list) => { info!("loaded {} PTN Sinners", list.len()); *out.write().unwrap() = list; Duration::from_secs(12 * 3600) }
+            Err(e) => { warn!("PTN roster load failed: {e:#}"); Duration::from_secs(600) }
+        };
+        tokio::time::sleep(wait).await;
+    }
 }

@@ -14,6 +14,7 @@ use crate::hsr::{self, HsrIndex, HsrView, LightConeView};
 use crate::limbus::{self, EgoView, IdentityView, LimbusIndex};
 use crate::nikke::{self, NikkeEntry, NikkeView};
 use crate::nte::{self, NteIndex, NteView, NteWeaponView};
+use crate::ptn::{self, Sinner};
 use crate::pgr::{self, ConstructView, PgrIndex, PgrWeaponView};
 use crate::r1999::{self, ArcanistView, PsychubeView, R1999Index};
 use crate::search::search;
@@ -49,6 +50,7 @@ pub struct Handler {
     pub nte_api: String,
     pub limbus: Arc<RwLock<LimbusIndex>>,
     pub limbus_api: String,
+    pub ptn: Arc<RwLock<Vec<Sinner>>>,
     pub r1999: Arc<RwLock<R1999Index>>,
     pub r1999_api: String,
     pub pgr: Arc<RwLock<PgrIndex>>,
@@ -164,6 +166,9 @@ impl EventHandler for Handler {
                     .required(true)
                     .set_autocomplete(true),
             );
+        let ptn_cmd = CreateCommand::new("ptn")
+            .description("Show a Path to Nowhere Sinner’s skills and stats")
+            .add_option(CreateCommandOption::new(CommandOptionType::String, "name", "Sinner name").required(true).set_autocomplete(true));
         let r1999_cmd = CreateCommand::new("r1999")
             .description("Show a Reverse: 1999 Arcanist's Insights and Incantations (English)")
             .add_option(
@@ -357,7 +362,7 @@ impl EventHandler for Handler {
             &ctx.http,
             vec![
                 cmd, nikke_cmd, student_cmd, agent_cmd, bd2_cmd, genshin_cmd, hi3_cmd, hsr_cmd, resonator_cmd,
-                arknights_cmd, endfield_cmd, azurlane_cmd, nte_cmd, limbus_cmd, r1999_cmd, pgr_cmd,
+                arknights_cmd, endfield_cmd, azurlane_cmd, nte_cmd, limbus_cmd, r1999_cmd, ptn_cmd, pgr_cmd,
                 uma_cmd, gfl2_cmd, e7_cmd, gbf_cmd, weapon_cmd, tierlist_cmd,
             ],
         )
@@ -480,6 +485,10 @@ impl EventHandler for Handler {
                             .into_iter()
                             .map(|i| (i.title.clone(), i.title.clone()))
                             .collect()
+                    }
+                    "ptn" => {
+                        let idx = self.ptn.read().unwrap();
+                        search(&idx, &q, 25).into_iter().map(|s| (s.title.clone(), s.title.clone())).collect()
                     }
                     "r1999" => {
                         let idx = self.r1999.read().unwrap();
@@ -684,7 +693,7 @@ impl EventHandler for Handler {
                     warn!("autocomplete failed: {e:#}");
                 }
             }
-            Interaction::Command(cmd) if matches!(cmd.data.name.as_str(), "servant" | "nikke" | "student" | "agent" | "bd2" | "genshin" | "hi3" | "hsr" | "resonator" | "arknights" | "endfield" | "azurlane" | "nte" | "limbus" | "r1999" | "pgr" | "uma" | "gfl2" | "e7" | "gbf" | "weapon" | "tier-list") => {
+            Interaction::Command(cmd) if matches!(cmd.data.name.as_str(), "servant" | "nikke" | "student" | "agent" | "bd2" | "genshin" | "hi3" | "hsr" | "resonator" | "arknights" | "endfield" | "azurlane" | "nte" | "limbus" | "r1999" | "ptn" | "pgr" | "uma" | "gfl2" | "e7" | "gbf" | "weapon" | "tier-list") => {
                 let resolved = cmd.data.options();
                 let (subcmd, arg) = match resolved.first() {
                     Some(ResolvedOption { name, value: ResolvedValue::SubCommand(sub_opts), .. }) => {
@@ -726,6 +735,7 @@ impl EventHandler for Handler {
                     "nte" => self.nte(&arg).await,
                     "limbus" => self.limbus_id(&arg).await,
                     "r1999" => self.r1999_char(&arg).await,
+                    "ptn" => self.ptn_char(&arg).await,
                     "pgr" => self.pgr_char(&arg).await,
                     "uma" => self.uma_char(&arg),
                     "gfl2" => self.gfl2_doll(&arg).await,
@@ -975,6 +985,31 @@ impl Handler {
                 Err("Limbus Company Wiki didn't answer, try again in a moment (╥﹏╥)".into())
             }
         }
+    }
+
+    async fn ptn_char(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
+        let title = {
+            let list = self.ptn.read().unwrap();
+            if list.is_empty() { return Err("Path to Nowhere roster is still loading.".into()); }
+            list.iter().find(|s| s.title.eq_ignore_ascii_case(arg))
+                .or_else(|| search(&list, arg, 1).first().copied()).map(|s| s.title.clone())
+        }.ok_or_else(|| format!("No Sinner found for `{arg}`."))?;
+        let data = ptn::fetch_sinner(&self.http, &title).await.map_err(|e| {
+            warn!("PTN Sinner fetch failed: {e:#}"); "Could not load this Sinner from the Path to Nowhere Wiki.".to_string()
+        })?;
+        let get = |key: &str| data.get(key).map(String::as_str).unwrap_or("");
+        let mut embed = CreateEmbed::new().title(&title)
+            .description(format!("**Rank:** {}  •  **Role:** {}  •  **Alignment:** {}", get("rank"), get("roles"), get("alignment")))
+            .footer(CreateEmbedFooter::new("Source: Path to Nowhere Wiki (wiki.gg)"));
+        let stats = format!("HP {} · ATK {} · DEF {} · RES {}", get("hp90"), get("atk90"), get("def90"), get("res90"));
+        if !get("hp90").is_empty() { embed = embed.field("Level 90", stats, false); }
+        // Wiki skill levels after level one describe only the incremental change.
+        for (prefix, label) in [("ba", "Normal attack"), ("ult", "Ultimate"), ("p1", "Passive 1"), ("p2", "Passive 2"), ("ecb", "Exclusive crimebrand")] {
+            let name = get(&format!("{prefix}name"));
+            let description = get(&format!("{prefix}description1"));
+            if !description.is_empty() { embed = embed.field(trunc(&format!("{label}: {name}"), 256), trunc(description, 1024), false); }
+        }
+        Ok(vec![embed])
     }
 
     async fn r1999_char(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
