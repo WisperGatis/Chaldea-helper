@@ -11,6 +11,7 @@ mod endfield;
 mod fgo_events;
 mod gbf;
 mod genshin;
+mod guilds;
 mod gfl2;
 mod hi3;
 mod hsr;
@@ -54,7 +55,9 @@ async fn main() -> Result<()> {
     let http = sources::client()?;
 
     // Two always-on jobs: the update poller and the daily-reset reminders.
-    let dest = Arc::new(notify::Dest::new(&cfg));
+    // Per-server settings from /config, shared by the alert senders and the command handler.
+    let guilds = Arc::new(RwLock::new(guilds::Store::load(cfg.state_path.with_file_name("guilds.json")).await));
+    let dest = Arc::new(notify::Dest::new(&cfg, guilds.clone()));
     let poller = tokio::spawn(poll_loop(cfg.clone(), http.clone(), dest.clone()));
     let resets = tokio::spawn(reset::run(cfg.clone(), dest));
 
@@ -108,6 +111,7 @@ async fn main() -> Result<()> {
         // holds these for its whole lifetime, so it can answer /commands without refetching.
         let handler = commands::Handler {
             http: http.clone(),
+            guilds,
             servants,
             nikkes,
             nikke_api: cfg.nikke_api.clone(),
@@ -143,9 +147,9 @@ async fn main() -> Result<()> {
             gbf,
             gbf_api: cfg.gbf_api.clone(),
         };
-        // Empty intents: we only receive interaction events (slash commands and autocomplete),
-        // not messages or member lists, so we don't ask Discord for any privileged data.
-        let mut client = serenity::Client::builder(&cfg.token, serenity::all::GatewayIntents::empty())
+        // GUILDS only: slash commands and autocomplete need no intent, and guild join/leave events
+        // (to clean up a server's settings) need GUILDS. It is not a privileged intent.
+        let mut client = serenity::Client::builder(&cfg.token, serenity::all::GatewayIntents::GUILDS)
             .event_handler(handler)
             .await?;
         // Run until the gateway dies or we get a shutdown signal, whichever comes first.
@@ -626,7 +630,7 @@ async fn send_update(dest: &notify::Dest, o: &Observation, old: &str) -> Result<
     if let Some(l) = &o.link {
         embed = embed.url(l);
     }
-    dest.send(embed).await
+    dest.send(o.game, embed).await
 }
 
 /// Resolves when the process is asked to stop: Ctrl+C everywhere, plus SIGTERM on Unix

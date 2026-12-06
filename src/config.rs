@@ -97,9 +97,6 @@ impl Config {
             .map(|v| v.split(',').map(|x| x.trim().parse().context("DISCORD_DM_USER_IDS must be comma-separated numbers")).collect::<Result<Vec<u64>>>())
             .transpose()?
             .unwrap_or_default();
-        if channel_id.is_none() && dm_user_ids.is_empty() {
-            bail!("Set DISCORD_CHANNEL_ID and/or DISCORD_DM_USER_IDS");
-        }
         let hours: f64 = var("CHECK_INTERVAL_HOURS").unwrap_or_else(|| "3".into()).parse()
             .context("CHECK_INTERVAL_HOURS must be a number")?;
         if hours < 0.05 {

@@ -152,13 +152,13 @@ pub async fn tick(http: &reqwest::Client, dest: &Dest, cache: &mut EventCache, p
     // so a failed send is retried on the next tick.
     let (new, ending) = due(cache, now);
     if !new.is_empty() {
-        match dest.send(new_events_embed(&new)).await {
+        match dest.send("FGO JP", new_events_embed(&new)).await {
             Ok(()) => cache.announced.extend(new.iter().map(|e| e.id)),
             Err(e) => error!("fgo new-event send failed, will retry: {e:#}"),
         }
     }
     if !ending.is_empty() {
-        match dest.send(ending_embed(&ending)).await {
+        match dest.send("FGO JP", ending_embed(&ending)).await {
             Ok(()) => cache.warned_end.extend(ending.iter().map(|e| e.id)),
             Err(e) => error!("fgo ending-soon send failed, will retry: {e:#}"),
         }

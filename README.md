@@ -11,6 +11,16 @@ It watches these every *X* hours:
 
 When a version changes, the bot posts an embed in your channel (optionally pinging a role). The first run only records a baseline, so there is no spam on startup. Last-seen versions are kept in `state.json`, so restarts are safe.
 
+## `/config` — per-server settings (Manage Server required)
+Each server can choose where its alerts go and which games it follows, without touching the bot's `.env`.
+- **`/config channel [channel]`** — send this server's alerts to a channel (defaults to the current one)
+- **`/config track <game>`** — start update alerts and daily reset reminders for `FGO JP` or `NIKKE`
+- **`/config untrack <game>`** — stop alerts for a game
+- **`/config ping [role]`** — mention a role in this server's alerts (leave the role empty to clear)
+- **`/config show`** — show the alert channel, ping role and tracked games
+
+Settings are saved in `guilds.json`, next to `state.json`. The bot needs permission to send messages and embeds in the chosen channel. To ping a role that isn't set to "allow anyone to @mention", the bot also needs the "Mention @everyone, @here and All Roles" permission in that channel. Alerts still depend on the bot's own switches: a game that is turned off in `.env` (for example `NIKKE_CHECK=false` or `RESET_GAMES` without `nikke`) won't be sent to any server.
+
 ## FGO JP event tracking
 
 The bot posts new FGO JP main events and a reminder when one is within 24h of ending. Event data comes from Atlas Academy's master-data export (`nice_event.json`). It is downloaded only when Atlas reports a new JP version, which usually means the game was just patched, and at least once a day. This avoids waiting for a wiki to catch up. Event data is cached in `fgo_events.json`, next to `state.json`. On the first run the bot records current events silently. Event names are the Japanese originals, and times are shown in each reader's timezone.
@@ -32,6 +42,16 @@ Set `RESET_GAMES=fgo` (or `nikke`) to limit it, or `RESET_REMINDERS=false` to tu
 
 The bot token is read **only** from the `DISCORD_TOKEN` environment variable (or a local `.env`, which is git-ignored). `.env.example` has no secrets. If a token ever leaks, reset it in the Discord Developer Portal.
 
+## Adding the bot to a server
+
+The bot is one Discord application, so every server installs the same bot with an invite link. Replace `APP_ID` with the Application ID from the Developer Portal (General Information):
+
+```
+https://discord.com/oauth2/authorize?client_id=APP_ID&scope=bot+applications.commands&permissions=18432
+```
+
+`18432` grants Send Messages and Embed Links. Then, in the server, a member with **Manage Server** runs `/config channel`, `/config track fgo` or `/config track nikke`, and optionally `/config ping`. If the bot is removed from a server, its settings are deleted.
+
 ## Setup
 
 1. Create an application at <https://discord.com/developers/applications>, add a **Bot**, copy its token.
@@ -46,13 +66,13 @@ cp .env.example .env   # then edit it
 | Variable | Required | Meaning |
 |---|---|---|
 | `DISCORD_TOKEN` | yes | Bot token |
-| `DISCORD_CHANNEL_ID` | one of these two | Channel to notify |
-| `DISCORD_DM_USER_IDS` | one of these two | Comma-separated user IDs to DM (right-click yourself → Copy User ID). You must share a server with the bot and allow DMs from server members. |
+| `DISCORD_CHANNEL_ID` | no | Optional extra channel that gets every alert (for the operator). Servers normally set their own channel with `/config channel`. |
+| `DISCORD_DM_USER_IDS` | no | Optional comma-separated user IDs to DM every alert (right-click yourself → Copy User ID). You must share a server with the bot and allow DMs from server members. |
 | `BLACKMOD_URL` | one of these two | Page listing the FGO JP mod APK |
 | `BLACKMOD_VERSION_REGEX` | no | Regex, **first capture group** = version. Default matches `Version 2.x.x`. Check it against the real page! |
 | `CHECK_INTERVAL_HOURS` | no | Default `3` (decimals OK) |
 | `ATLAS_CHECK` | no | Default `true` |
-| `ENABLE_COMMANDS` | no | Default `true`. Enables `/ptn`, `/servant`, `/nikke`, `/student`, `/agent`, `/bd2`, `/genshin`, `/hi3`, `/hsr`, `/resonator`, `/arknights`, `/endfield`, `/azurlane`, `/nte`, `/weapon` and `/tier-list` (keeps a gateway connection open) |
+| `ENABLE_COMMANDS` | no | Default `true`. Enables `/ptn`, `/servant`, `/nikke`, `/student`, `/agent`, `/bd2`, `/genshin`, `/hi3`, `/hsr`, `/resonator`, `/arknights`, `/endfield`, `/azurlane`, `/nte`, `/weapon`, `/tier-list` and `/config` (keeps a gateway connection open) |
 | `NIKKE_CHECK` | no | Default `true` |
 | `FGO_EVENTS` | no | Default `true`. FGO JP event announcements, see *FGO JP event tracking* |
 | `NIKKE_API_URL` | no | Default `https://nikke-api.pages.dev` (data source for `/nikke`) |
@@ -69,7 +89,7 @@ cp .env.example .env   # then edit it
 | `AZURLANE_API_URL` | no | Default `AzurAPI/azurapi-js-setup` base URL (data source for `/azurlane` & `/weapon azurlane`) |
 | `NTE_API_URL` | no | Default `https://static.nanoka.cc` (data source for `/nte` & `/weapon nte`) |
 | `RESET_REMINDERS`, `RESET_GAMES`, `FGO_RESET_UTC`, `NIKKE_RESET_UTC`, `RESET_WARN_MINUTES` | no | See *Daily reset reminders* |
-| `PING_ROLE_ID` | no | Role to ping on update |
+| `PING_ROLE_ID` | no | Role to ping in the `DISCORD_CHANNEL_ID` channel. Servers set their own with `/config ping`. |
 | `STATE_PATH` | no | Default `state.json` |
 | `RUST_LOG` | no | Default `info` |
 

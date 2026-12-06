@@ -70,7 +70,7 @@ pub async fn run(cfg: Arc<Config>, dest: Arc<Dest>) {
                 .description(format!("Daily reset <t:{at_reset}:R> (<t:{at_reset}:t> your time). Claim your dailies before then!\n\n{}", game.checklist, at_reset = next_after(at, game.secs)))
                 .colour(0xE5B93C),
         };
-        if let Err(e) = dest.send(embed).await {
+        if let Err(e) = dest.send(game.name, embed).await {
             error!("reset reminder for {} failed: {e:#}", game.name);
         }
     }

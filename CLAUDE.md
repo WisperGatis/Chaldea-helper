@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ```bash
 cargo build --release                 # binary: target/release/chaldea-helper
-cargo run --release                   # needs DISCORD_TOKEN + a channel/DM target; reads ./.env if present
+cargo run --release                   # needs only DISCORD_TOKEN; reads ./.env if present
 cargo test                            # offline unit tests (only reset.rs has one today)
 cargo test next_reset_is_strictly_after_and_on_time   # single test, by name substring
 cargo test -- --ignored --nocapture   # network tests (live Atlas Academy / iTunes), run on demand
@@ -28,8 +28,9 @@ The crate is a single binary, a Discord bot with no library target. `src/main.rs
 3. **Gateway (`commands.rs`)** runs only when `ENABLE_COMMANDS` is true. It registers the `/servant` slash command with autocomplete and uses empty gateway intents, since it only needs interaction events.
 
 Shared pieces:
-- `config.rs` is the only place env vars are read. It includes a small `.env` parser where real environment variables win. It requires `DISCORD_TOKEN` and at least one of `DISCORD_CHANNEL_ID` or `DISCORD_DM_USER_IDS`.
-- `notify.rs` (`Dest`) delivers an embed to the channel and to each DM recipient. `send` returns `Err` only when every destination failed, which is what triggers the retry above.
+- `config.rs` is the only place env vars are read. It includes a small `.env` parser where real environment variables win. It requires only `DISCORD_TOKEN`. `DISCORD_CHANNEL_ID` and `DISCORD_DM_USER_IDS` are optional operator extras.
+- `notify.rs` (`Dest`) delivers an embed to the env channel, the env DM recipients, and every server channel in `guilds.rs` that follows the game. `send(game, embed)` returns `Err` only when every env destination failed, which is what triggers the retry above. Server channels are best-effort.
+- `guilds.rs` holds per-server `/config` settings (alert channel, ping role, tracked games) in `guilds.json` next to `state.json`. `guild_delete` and `ready` prune servers the bot left.
 
 `/servant` data flow (`commands.rs`, `atlas.rs`, `describe.rs`):
 - A background task (`refresh_servants` in `main.rs`) loads the Atlas servant list into memory every 24h, retrying every 10 minutes on failure. Autocomplete and name lookup search that in-memory list (`atlas::search`).

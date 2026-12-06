@@ -14,6 +14,7 @@ use crate::hsr::{self, HsrIndex, HsrView, LightConeView};
 use crate::limbus::{self, EgoView, IdentityView, LimbusIndex};
 use crate::nikke::{self, NikkeEntry, NikkeView};
 use crate::nte::{self, NteIndex, NteView, NteWeaponView};
+use crate::guilds::{self, Settings};
 use crate::ptn::{self, Sinner};
 use crate::pgr::{self, ConstructView, PgrIndex, PgrWeaponView};
 use crate::r1999::{self, ArcanistView, PsychubeView, R1999Index};
@@ -30,6 +31,8 @@ use tracing::{info, warn};
 /// (filled in by the background refresh tasks in `main.rs`), and the base URL for each game's API.
 pub struct Handler {
     pub http: reqwest::Client,
+    /// Per-server `/config` settings (alert channel and tracked games).
+    pub guilds: Arc<RwLock<guilds::Store>>,
     pub servants: Arc<RwLock<Vec<ServantEntry>>>,
     pub nikkes: Arc<RwLock<Vec<NikkeEntry>>>,
     pub nikke_api: String,
@@ -72,6 +75,14 @@ impl EventHandler for Handler {
     /// Each game command takes one `name` option with autocomplete. `/weapon` has one subcommand per game.
     async fn ready(&self, ctx: Context, ready: Ready) {
         info!("gateway connected as {}", ready.user.name);
+        // Drop settings for servers the bot was removed from while it was offline.
+        let live: Vec<u64> = ready.guilds.iter().map(|g| g.id.get()).collect();
+        let changed = self.guilds.write().unwrap().retain_servers(&live);
+        if changed {
+            if let Err(e) = self.save_guilds().await {
+                warn!("could not save pruned server settings: {e:#}");
+            }
+        }
         let cmd = CreateCommand::new("servant")
             .description("Show a servant's skills and NP (English, with icons)")
             .add_option(
@@ -364,13 +375,33 @@ impl EventHandler for Handler {
                     .add_string_choice("Epic Seven (E7)", "e7")
                     .add_string_choice("Granblue Fantasy (GBF)", "gbf"),
             );
+        // Server settings. Only members with Manage Server can use it, and it doesn't work in DMs.
+        let mut game_option = CreateCommandOption::new(CommandOptionType::String, "game", "Game").required(true);
+        for (key, label) in guilds::GAMES {
+            game_option = game_option.add_string_choice(label, key);
+        }
+        let config_cmd = CreateCommand::new("config")
+            .description("Server settings: alert channel and which games to track")
+            .dm_permission(false)
+            .default_member_permissions(Permissions::MANAGE_GUILD)
+            .add_option(
+                CreateCommandOption::new(CommandOptionType::SubCommand, "channel", "Send this server's alerts to a channel")
+                    .add_sub_option(CreateCommandOption::new(CommandOptionType::Channel, "channel", "Channel (defaults to this one)")),
+            )
+            .add_option(CreateCommandOption::new(CommandOptionType::SubCommand, "track", "Start update alerts and reset reminders for a game").add_sub_option(game_option.clone()))
+            .add_option(CreateCommandOption::new(CommandOptionType::SubCommand, "untrack", "Stop alerts for a game").add_sub_option(game_option))
+            .add_option(
+                CreateCommandOption::new(CommandOptionType::SubCommand, "ping", "Role to mention in this server's alerts (leave the role empty to clear)")
+                    .add_sub_option(CreateCommandOption::new(CommandOptionType::Role, "role", "Role to ping")),
+            )
+            .add_option(CreateCommandOption::new(CommandOptionType::SubCommand, "show", "Show this server's alert channel, ping role and tracked games"));
         // Registers the whole list at once. Failure is logged, and the bot keeps running.
         match Command::set_global_commands(
             &ctx.http,
             vec![
                 cmd, nikke_cmd, student_cmd, agent_cmd, bd2_cmd, genshin_cmd, hi3_cmd, hsr_cmd, resonator_cmd,
                 arknights_cmd, endfield_cmd, azurlane_cmd, nte_cmd, limbus_cmd, r1999_cmd, ptn_cmd, pgr_cmd,
-                uma_cmd, gfl2_cmd, e7_cmd, gbf_cmd, weapon_cmd, tierlist_cmd,
+                uma_cmd, gfl2_cmd, e7_cmd, gbf_cmd, weapon_cmd, tierlist_cmd, config_cmd,
             ],
         )
         .await
@@ -385,6 +416,20 @@ impl EventHandler for Handler {
 
     /// Handles two kinds of interaction. Autocomplete requests fill the dropdown as the user types. Command
     /// requests run the lookup and reply. Anything else is ignored.
+    /// Fired when the bot leaves or is removed from a server. An outage (`unavailable`) keeps the settings.
+    async fn guild_delete(&self, _ctx: Context, incomplete: UnavailableGuild, _full: Option<Guild>) {
+        if incomplete.unavailable {
+            return;
+        }
+        let removed = self.guilds.write().unwrap().remove(incomplete.id.get());
+        if removed {
+            info!("removed settings for server {}", incomplete.id);
+            if let Err(e) = self.save_guilds().await {
+                warn!("could not save after removing server {}: {e:#}", incomplete.id);
+            }
+        }
+    }
+
     async fn interaction_create(&self, ctx: Context, i: Interaction) {
         match i {
             Interaction::Autocomplete(ac) => {
@@ -710,6 +755,14 @@ impl EventHandler for Handler {
                 }
             }
             // Slash commands. Only the names in this list are handled here.
+            // /config replies privately (ephemeral) and needs no deferral, since it doesn't do any network work.
+            Interaction::Command(cmd) if cmd.data.name == "config" => {
+                let text = self.config_command(&cmd).await;
+                let reply = CreateInteractionResponseMessage::new().content(text).ephemeral(true);
+                if let Err(e) = cmd.create_response(&ctx.http, CreateInteractionResponse::Message(reply)).await {
+                    warn!("config reply failed: {e:#}");
+                }
+            }
             Interaction::Command(cmd) if matches!(cmd.data.name.as_str(), "servant" | "nikke" | "student" | "agent" | "bd2" | "genshin" | "hi3" | "hsr" | "resonator" | "arknights" | "endfield" | "azurlane" | "nte" | "limbus" | "r1999" | "ptn" | "pgr" | "uma" | "gfl2" | "e7" | "gbf" | "weapon" | "tier-list") => {
                 // Pull out the subcommand name (only `/weapon` uses one) and the text the user typed.
                 let resolved = cmd.data.options();
@@ -797,6 +850,91 @@ impl EventHandler for Handler {
             }
             _ => {}
         }
+    }
+}
+
+impl Handler {
+    /// Handles `/config channel|track|untrack|show` and returns the text to show the admin.
+    async fn config_command(&self, cmd: &CommandInteraction) -> String {
+        let Some(guild) = cmd.guild_id else { return "`/config` only works inside a server.".into() };
+        let gid = guild.get();
+        let options = cmd.data.options();
+        let Some(ResolvedOption { name: sub, value: ResolvedValue::SubCommand(sub_opts), .. }) = options.first() else {
+            return "Pick a subcommand: `channel`, `track`, `untrack` or `show`.".into();
+        };
+        match *sub {
+            "channel" => {
+                let channel = sub_opts.iter().find_map(|o| match o.value {
+                    ResolvedValue::Channel(c) => Some(c.id.get()),
+                    _ => None,
+                }).unwrap_or(cmd.channel_id.get());
+                match self.update_guild(gid, |s| s.channel = Some(channel)).await {
+                    Ok(()) => format!("Alerts for this server will go to <#{channel}>."),
+                    Err(msg) => msg,
+                }
+            }
+            "ping" => {
+                let role = sub_opts.iter().find_map(|o| match o.value {
+                    ResolvedValue::Role(r) => Some(r.id.get()),
+                    _ => None,
+                });
+                match self.update_guild(gid, |s| s.ping_role = role).await {
+                    Ok(()) => match role {
+                        Some(r) => format!("Server alerts will mention <@&{r}>."),
+                        None => "Server alerts won't mention any role.".into(),
+                    },
+                    Err(msg) => msg,
+                }
+            }
+            "track" | "untrack" => {
+                let key = sub_opts.iter().find_map(|o| match o.value {
+                    ResolvedValue::String(s) => Some(s),
+                    _ => None,
+                }).unwrap_or("");
+                let Some(label) = guilds::label_for_key(key) else { return format!("Unknown game `{key}`.") };
+                let track = *sub == "track";
+                match self.update_guild(gid, |s| {
+                    if track { s.games.insert(key.to_string()); } else { s.games.remove(key); }
+                }).await {
+                    Ok(()) if track => format!("Now tracking **{label}**: update alerts and daily reset reminders."),
+                    Ok(()) => format!("Stopped tracking **{label}**."),
+                    Err(msg) => msg,
+                }
+            }
+            _ => {
+                let s = self.guilds.read().unwrap().get(gid);
+                let channel = match s.channel {
+                    Some(id) => format!("<#{id}>"),
+                    None => "not set (use `/config channel`)".into(),
+                };
+                let ping = match s.ping_role {
+                    Some(r) => format!("<@&{r}>"),
+                    None => "none".into(),
+                };
+                let games: Vec<&str> = s.games.iter().filter_map(|k| guilds::label_for_key(k)).collect();
+                let tracked = if games.is_empty() { "none".to_string() } else { games.join(", ") };
+                format!("**Alert channel:** {channel}\n**Ping role:** {ping}\n**Tracking:** {tracked}")
+            }
+        }
+    }
+
+    /// Changes one server's settings, then saves. Returns a message for the admin on failure.
+    async fn update_guild(&self, gid: u64, change: impl FnOnce(&mut Settings)) -> Result<(), String> {
+        self.guilds.write().unwrap().update(gid, change);
+        self.save_guilds().await.map_err(|_| "Couldn't save that setting, try again.".to_string())
+    }
+
+    /// Writes all server settings to `guilds.json`. The lock is released before the file write.
+    async fn save_guilds(&self) -> anyhow::Result<()> {
+        let (path, bytes) = {
+            let store = self.guilds.read().unwrap();
+            (store.path().to_path_buf(), store.to_bytes())
+        };
+        let bytes = bytes.map_err(|e| { warn!("could not encode server settings: {e:#}"); e })?;
+        guilds::write_file(&path, &bytes).await.map_err(|e| {
+            warn!("could not write {}: {e:#}", path.display());
+            e
+        })
     }
 }
 

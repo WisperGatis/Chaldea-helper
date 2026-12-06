@@ -1,0 +1,117 @@
+//! Per-server settings written by `/config`: which channel gets alerts and which games it follows.
+//! Stored as JSON (`guilds.json`, next to `state.json`) keyed by guild id.
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+use std::{collections::{BTreeMap, BTreeSet}, path::{Path, PathBuf}};
+
+/// Games a server can follow: (key used in commands and saved JSON, label used in alerts).
+/// Labels must match the `game` / `name` values sent by sources.rs, config.rs and fgo_events.rs.
+pub const GAMES: [(&str, &str); 2] = [("fgo", "FGO JP"), ("nikke", "NIKKE")];
+
+pub fn label_for_key(key: &str) -> Option<&'static str> {
+    GAMES.iter().find(|(k, _)| *k == key).map(|(_, l)| *l)
+}
+
+pub fn key_for_label(label: &str) -> Option<&'static str> {
+    GAMES.iter().find(|(_, l)| *l == label).map(|(k, _)| *k)
+}
+
+#[derive(Default, Clone, Serialize, Deserialize)]
+pub struct Settings {
+    #[serde(default)]
+    pub channel: Option<u64>,
+    #[serde(default)]
+    pub games: BTreeSet<String>,
+    /// Role to mention in this server's alerts.
+    #[serde(default)]
+    pub ping_role: Option<u64>,
+}
+
+pub struct Store {
+    path: PathBuf,
+    servers: BTreeMap<u64, Settings>,
+}
+
+impl Store {
+    /// Reads the saved settings. A missing or unreadable file means no server has configured anything yet.
+    pub async fn load(path: PathBuf) -> Self {
+        let servers = match tokio::fs::read(&path).await {
+            Ok(b) => serde_json::from_slice(&b).unwrap_or_else(|e| {
+                tracing::warn!("could not parse {}: {e}; starting with no server settings", path.display());
+                BTreeMap::new()
+            }),
+            Err(_) => BTreeMap::new(),
+        };
+        Self { path, servers }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn get(&self, guild: u64) -> Settings {
+        self.servers.get(&guild).cloned().unwrap_or_default()
+    }
+
+    pub fn update(&mut self, guild: u64, f: impl FnOnce(&mut Settings)) {
+        f(self.servers.entry(guild).or_default());
+    }
+
+    pub fn to_bytes(&self) -> Result<Vec<u8>> {
+        Ok(serde_json::to_vec_pretty(&self.servers)?)
+    }
+
+    /// Forgets servers not in `keep` (the bot was removed while offline). Returns true if anything changed.
+    pub fn retain_servers(&mut self, keep: &[u64]) -> bool {
+        let before = self.servers.len();
+        self.servers.retain(|id, _| keep.contains(id));
+        self.servers.len() != before
+    }
+
+    /// Forgets one server, e.g. after the bot was removed from it. Returns true if it had settings.
+    pub fn remove(&mut self, guild: u64) -> bool {
+        self.servers.remove(&guild).is_some()
+    }
+
+    /// (channel, ping role) of every server that follows the game with this label.
+    /// Servers without a channel are skipped.
+    pub fn destinations_for(&self, game_label: &str) -> Vec<(u64, Option<u64>)> {
+        let Some(key) = key_for_label(game_label) else { return Vec::new() };
+        self.servers
+            .values()
+            .filter(|s| s.games.contains(key))
+            .filter_map(|s| s.channel.map(|c| (c, s.ping_role)))
+            .collect()
+    }
+}
+
+/// Writes to a temp file, then renames it over the target, so a crash never leaves a half-written file.
+pub async fn write_file(path: &Path, bytes: &[u8]) -> Result<()> {
+    let tmp = path.with_extension("tmp");
+    tokio::fs::write(&tmp, bytes).await?;
+    tokio::fs::rename(&tmp, path).await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn routes_alerts_only_to_servers_following_the_game() {
+        let mut store = Store { path: PathBuf::from("unused.json"), servers: BTreeMap::new() };
+        store.update(1, |s| { s.channel = Some(100); s.games.insert("fgo".into()); });
+        store.update(2, |s| { s.channel = Some(200); s.games.insert("nikke".into()); });
+        store.update(3, |s| { s.games.insert("fgo".into()); }); // no channel set
+        assert_eq!(store.destinations_for("FGO JP"), vec![(100, None)]);
+        assert_eq!(store.destinations_for("NIKKE"), vec![(200, None)]);
+        assert!(store.destinations_for("Unknown").is_empty());
+        store.update(2, |s| s.ping_role = Some(555));
+        assert_eq!(store.destinations_for("NIKKE"), vec![(200, Some(555))]);
+        assert!(store.remove(2));
+        assert!(store.destinations_for("NIKKE").is_empty());
+        // Servers 1 and 3 remain, so keeping exactly those changes nothing.
+        assert!(!store.retain_servers(&[1, 3]));
+        assert!(store.retain_servers(&[1]));
+    }
+}
