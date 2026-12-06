@@ -24,6 +24,7 @@ pub struct Config {
     pub zzz_api: String,
     pub bd2_api: String,
     pub genshin_api: String,
+    pub hi3_api: String,
     pub hsr_api: String,
     pub wuwa_api: String,
     pub arknights_api: String,
@@ -129,6 +130,7 @@ impl Config {
             zzz_api: var("ZZZ_API_URL").unwrap_or_else(|| "https://static.nanoka.cc".into()).trim_end_matches('/').to_string(),
             bd2_api: var("BD2_API_URL").unwrap_or_else(|| "https://api.dotgg.gg".into()).trim_end_matches('/').to_string(),
             genshin_api: var("GENSHIN_API_URL").unwrap_or_else(|| "https://static.nanoka.cc".into()).trim_end_matches('/').to_string(),
+            hi3_api: var("HI3_API_URL").unwrap_or_else(|| crate::hi3::DEFAULT_API.into()),
             hsr_api: var("HSR_API_URL").unwrap_or_else(|| "https://static.nanoka.cc".into()).trim_end_matches('/').to_string(),
             wuwa_api: var("WUWA_API_URL").unwrap_or_else(|| "https://static.nanoka.cc".into()).trim_end_matches('/').to_string(),
             arknights_api: var("ARKNIGHTS_API_URL")

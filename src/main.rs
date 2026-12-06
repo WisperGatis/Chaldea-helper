@@ -11,6 +11,7 @@ mod endfield;
 mod gbf;
 mod genshin;
 mod gfl2;
+mod hi3;
 mod hsr;
 mod limbus;
 mod nikke;
@@ -62,6 +63,8 @@ async fn main() -> Result<()> {
         tokio::spawn(refresh_bd2(http.clone(), cfg.bd2_api.clone(), bd2.clone()));
         let genshin = Arc::new(RwLock::new(genshin::GenshinIndex::default()));
         tokio::spawn(refresh_genshin(http.clone(), cfg.genshin_api.clone(), genshin.clone()));
+        let hi3 = Arc::new(RwLock::new(hi3::Hi3Index::default()));
+        tokio::spawn(refresh_hi3(http.clone(), cfg.hi3_api.clone(), hi3.clone()));
         let hsr = Arc::new(RwLock::new(hsr::HsrIndex::default()));
         tokio::spawn(refresh_hsr(http.clone(), cfg.hsr_api.clone(), hsr.clone()));
         let wuwa = Arc::new(RwLock::new(wuwa::WuwaIndex::default()));
@@ -99,6 +102,8 @@ async fn main() -> Result<()> {
             bd2,
             genshin,
             genshin_api: cfg.genshin_api.clone(),
+            hi3,
+            hi3_api: cfg.hi3_api.clone(),
             hsr,
             hsr_api: cfg.hsr_api.clone(),
             wuwa,
@@ -233,6 +238,23 @@ async fn refresh_genshin(http: reqwest::Client, base: String, out: Arc<RwLock<ge
             }
             Err(e) => {
                 warn!("genshin list load failed: {e:#}");
+                Duration::from_secs(600)
+            }
+        };
+        tokio::time::sleep(wait).await;
+    }
+}
+
+async fn refresh_hi3(http: reqwest::Client, api: String, out: Arc<RwLock<hi3::Hi3Index>>) {
+    loop {
+        let wait = match hi3::fetch_index(&http, &api).await {
+            Ok(index) => {
+                info!("loaded {} HI3 battlesuits and {} weapons", index.battlesuits.len(), index.weapons.len());
+                *out.write().unwrap() = index;
+                Duration::from_secs(6 * 3600)
+            }
+            Err(e) => {
+                warn!("Honkai Impact 3rd index load failed: {e:#}");
                 Duration::from_secs(600)
             }
         };

@@ -1,4 +1,4 @@
-//! Slash commands (gateway): /servant, /nikke, /student, /agent, /bd2, /genshin, /hsr, /resonator, /arknights, /endfield, /azurlane, /nte, /limbus, /r1999, /pgr, /uma, /gfl2, /e7, /gbf, /weapon and /tier-list.
+//! Slash commands (gateway): /servant, /nikke, /student, /agent, /bd2, /genshin, /hi3, /hsr, /resonator, /arknights, /endfield, /azurlane, /nte, /limbus, /r1999, /pgr, /uma, /gfl2, /e7, /gbf, /weapon and /tier-list.
 use crate::arknights::{ArknightsEntry, ArknightsView};
 use crate::atlas::{self, Ability, ServantEntry, ServantView};
 use crate::azurlane::{AzurLaneIndex, EquipView, ShipView};
@@ -9,6 +9,7 @@ use crate::endfield::{EndfieldCharView, EndfieldIndex, EndfieldWeaponView};
 use crate::gbf::{self, CharView as GbfCharView, GbfIndex, WeaponView as GbfWeaponView};
 use crate::genshin::{self, GenshinIndex, GenshinView, GenshinWeaponView};
 use crate::gfl2::{self, DollView as Gfl2DollView, Gfl2Index, WeaponView as Gfl2WeaponView};
+use crate::hi3::{self, Hi3Index, Hi3View};
 use crate::hsr::{self, HsrIndex, HsrView, LightConeView};
 use crate::limbus::{self, EgoView, IdentityView, LimbusIndex};
 use crate::nikke::{self, NikkeEntry, NikkeView};
@@ -35,6 +36,8 @@ pub struct Handler {
     pub bd2: Arc<RwLock<Vec<Bd2Entry>>>,
     pub genshin: Arc<RwLock<GenshinIndex>>,
     pub genshin_api: String,
+    pub hi3: Arc<RwLock<Hi3Index>>,
+    pub hi3_api: String,
     pub hsr: Arc<RwLock<HsrIndex>>,
     pub hsr_api: String,
     pub wuwa: Arc<RwLock<WuwaIndex>>,
@@ -102,6 +105,13 @@ impl EventHandler for Handler {
             .description("Show a Genshin Impact character's talents and passives (English)")
             .add_option(
                 CreateCommandOption::new(CommandOptionType::String, "name", "Character name, start typing to search")
+                    .required(true)
+                    .set_autocomplete(true),
+            );
+        let hi3_cmd = CreateCommand::new("hi3")
+            .description("Show a Honkai Impact 3rd battlesuit's profile and skills")
+            .add_option(
+                CreateCommandOption::new(CommandOptionType::String, "name", "Battlesuit or character name, start typing to search")
                     .required(true)
                     .set_autocomplete(true),
             );
@@ -208,6 +218,14 @@ impl EventHandler for Handler {
             )
             .add_option(
                 CreateCommandOption::new(CommandOptionType::SubCommand, "genshin", "Genshin Impact weapon (R1 / R5)")
+                    .add_sub_option(
+                        CreateCommandOption::new(CommandOptionType::String, "name", "Weapon name, start typing to search")
+                            .required(true)
+                            .set_autocomplete(true),
+                    ),
+            )
+            .add_option(
+                CreateCommandOption::new(CommandOptionType::SubCommand, "hi3", "Honkai Impact 3rd weapon or PRI-ARM")
                     .add_sub_option(
                         CreateCommandOption::new(CommandOptionType::String, "name", "Weapon name, start typing to search")
                             .required(true)
@@ -338,7 +356,7 @@ impl EventHandler for Handler {
         match Command::set_global_commands(
             &ctx.http,
             vec![
-                cmd, nikke_cmd, student_cmd, agent_cmd, bd2_cmd, genshin_cmd, hsr_cmd, resonator_cmd,
+                cmd, nikke_cmd, student_cmd, agent_cmd, bd2_cmd, genshin_cmd, hi3_cmd, hsr_cmd, resonator_cmd,
                 arknights_cmd, endfield_cmd, azurlane_cmd, nte_cmd, limbus_cmd, r1999_cmd, pgr_cmd,
                 uma_cmd, gfl2_cmd, e7_cmd, gbf_cmd, weapon_cmd, tierlist_cmd,
             ],
@@ -398,6 +416,13 @@ impl EventHandler for Handler {
                         search(&idx.chars, &q, 25)
                             .into_iter()
                             .map(|c| (format!("{} — ★{} {} {}", c.name, c.rarity, c.element, c.weapon), c.id.clone()))
+                            .collect()
+                    }
+                    "hi3" => {
+                        let idx = self.hi3.read().unwrap();
+                        search(&idx.battlesuits, &q, 25)
+                            .into_iter()
+                            .map(|suit| (suit.choice_label(), suit.name.clone()))
                             .collect()
                     }
                     "hsr" => {
@@ -530,6 +555,13 @@ impl EventHandler for Handler {
                                     .map(|w| (format!("{} — ★{} {}", w.name, w.rarity, w.weapon_type), w.id.clone()))
                                     .collect()
                             }
+                            "hi3" => {
+                                let idx = self.hi3.read().unwrap();
+                                search(&idx.weapons, &q, 25)
+                                    .into_iter()
+                                    .map(|weapon| (weapon.name.clone(), weapon.name.clone()))
+                                    .collect()
+                            }
                             "hsr" => {
                                 let idx = self.hsr.read().unwrap();
                                 search(&idx.lightcones, &q, 25)
@@ -652,7 +684,7 @@ impl EventHandler for Handler {
                     warn!("autocomplete failed: {e:#}");
                 }
             }
-            Interaction::Command(cmd) if matches!(cmd.data.name.as_str(), "servant" | "nikke" | "student" | "agent" | "bd2" | "genshin" | "hsr" | "resonator" | "arknights" | "endfield" | "azurlane" | "nte" | "limbus" | "r1999" | "pgr" | "uma" | "gfl2" | "e7" | "gbf" | "weapon" | "tier-list") => {
+            Interaction::Command(cmd) if matches!(cmd.data.name.as_str(), "servant" | "nikke" | "student" | "agent" | "bd2" | "genshin" | "hi3" | "hsr" | "resonator" | "arknights" | "endfield" | "azurlane" | "nte" | "limbus" | "r1999" | "pgr" | "uma" | "gfl2" | "e7" | "gbf" | "weapon" | "tier-list") => {
                 let resolved = cmd.data.options();
                 let (subcmd, arg) = match resolved.first() {
                     Some(ResolvedOption { name, value: ResolvedValue::SubCommand(sub_opts), .. }) => {
@@ -685,6 +717,7 @@ impl EventHandler for Handler {
                     "agent" => self.agent(&arg).await,
                     "bd2" => self.bd2(&arg),
                     "genshin" => self.genshin(&arg).await,
+                    "hi3" => self.hi3_lookup(&arg, false).await,
                     "hsr" => self.hsr(&arg).await,
                     "resonator" => self.wuwa(&arg).await,
                     "arknights" => self.arknights(&arg),
@@ -701,6 +734,7 @@ impl EventHandler for Handler {
                     "weapon" => match subcmd.unwrap_or("") {
                         "wuwa" => self.wuwa_weapon(&arg).await,
                         "genshin" => self.genshin_weapon(&arg).await,
+                        "hi3" => self.hi3_lookup(&arg, true).await,
                         "hsr" => self.hsr_lightcone(&arg).await,
                         "zzz" => self.zzz_wengine(&arg).await,
                         "endfield" => self.endfield_weapon(&arg),
@@ -735,6 +769,26 @@ impl EventHandler for Handler {
 }
 
 impl Handler {
+    async fn hi3_lookup(&self, arg: &str, weapon: bool) -> Result<Vec<CreateEmbed>, String> {
+        let kind = if weapon { "weapon" } else { "battlesuit" };
+        let entry = {
+            let index = self.hi3.read().unwrap();
+            let entries = if weapon { &index.weapons } else { &index.battlesuits };
+            if entries.is_empty() {
+                return Err(format!("The Honkai Impact 3rd {kind} list is temporarily unavailable. Try again shortly."));
+            }
+            hi3::find_entry(entries, arg).cloned()
+                .ok_or_else(|| format!("No Honkai Impact 3rd {kind} found for `{arg}`."))?
+        };
+        match hi3::fetch_view(&self.http, &self.hi3_api, &entry).await {
+            Ok(view) => Ok(vec![hi3_embed(&view)]),
+            Err(e) => {
+                warn!("Honkai Impact 3rd {kind} lookup failed: {e:#}");
+                Err(format!("Couldn't load that {kind} from the Honkai Impact 3 Wiki. Try again shortly."))
+            }
+        }
+    }
+
     async fn gfl2_doll(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
         let entry = {
             let idx = self.gfl2.read().unwrap();
@@ -1497,6 +1551,34 @@ fn embeds(v: &ServantView, note: &str) -> Vec<CreateEmbed> {
     for a in &v.nps { push("NP", a); }
     out.truncate(10);
     out
+}
+
+fn hi3_embed(view: &Hi3View) -> CreateEmbed {
+    let title = trunc(&view.title, 255);
+    let summary = trunc(&view.summary, 900);
+    let footer = "Honkai Impact 3rd · Honkai Impact 3 Wiki";
+    let field_names: Vec<_> = view.fields.iter().map(|(name, _)| trunc(name, 255)).collect();
+    let field_name_length: usize = field_names.iter().map(|name| name.chars().count()).sum();
+    let remaining = 6000 - title.chars().count() - summary.chars().count() - footer.chars().count() - field_name_length;
+    let lengths: Vec<_> = view.fields.iter().map(|(_, effect)| effect.chars().count().min(1024)).collect();
+    let caps = budget_lengths(&lengths, remaining);
+    let mut embed = CreateEmbed::new()
+        .title(title)
+        .url(&view.url)
+        .color(0x39A7F1)
+        .footer(CreateEmbedFooter::new(footer));
+    if !summary.is_empty() {
+        embed = embed.description(summary);
+    }
+    if let Some(image) = &view.image {
+        embed = embed.thumbnail(image);
+    }
+    for ((name, (_, effect)), cap) in field_names.into_iter().zip(&view.fields).zip(caps) {
+        // The shared truncation helper appends an ellipsis after the requested length.
+        let preview = if effect.chars().count() <= cap { effect.clone() } else { trunc(effect, cap - 1) };
+        embed = embed.field(name, preview, false);
+    }
+    embed
 }
 
 fn trunc(s: &str, n: usize) -> String {

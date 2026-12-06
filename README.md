@@ -46,13 +46,14 @@ cp .env.example .env   # then edit it
 | `BLACKMOD_VERSION_REGEX` | no | Regex, **first capture group** = version. Default matches `Version 2.x.x`. Check it against the real page! |
 | `CHECK_INTERVAL_HOURS` | no | Default `3` (decimals OK) |
 | `ATLAS_CHECK` | no | Default `true` |
-| `ENABLE_COMMANDS` | no | Default `true`. Enables `/servant`, `/nikke`, `/student`, `/agent`, `/bd2`, `/genshin`, `/hsr`, `/resonator`, `/arknights`, `/endfield`, `/azurlane`, `/nte`, `/weapon` and `/tier-list` (keeps a gateway connection open) |
+| `ENABLE_COMMANDS` | no | Default `true`. Enables `/servant`, `/nikke`, `/student`, `/agent`, `/bd2`, `/genshin`, `/hi3`, `/hsr`, `/resonator`, `/arknights`, `/endfield`, `/azurlane`, `/nte`, `/weapon` and `/tier-list` (keeps a gateway connection open) |
 | `NIKKE_CHECK` | no | Default `true` |
 | `NIKKE_API_URL` | no | Default `https://nikke-api.pages.dev` (data source for `/nikke`) |
 | `SCHALEDB_URL` | no | Default `https://schaledb.com` (data source for `/student`) |
 | `ZZZ_API_URL` | no | Default `https://static.nanoka.cc` (data source for `/agent` & `/weapon zzz`) |
 | `BD2_API_URL` | no | Default `https://api.dotgg.gg` (data source for `/bd2`) |
 | `GENSHIN_API_URL` | no | Default `https://static.nanoka.cc` (data source for `/genshin` & `/weapon genshin`) |
+| `HI3_API_URL` | no | Default `https://honkaiimpact3.fandom.com/api.php` (data source for `/hi3` and `/weapon hi3`) |
 | `HSR_API_URL` | no | Default `https://static.nanoka.cc` (data source for `/hsr` & `/weapon hsr`) |
 | `WUWA_API_URL` | no | Default `https://static.nanoka.cc` (data source for `/resonator` & `/weapon wuwa`) |
 | `ARKNIGHTS_API_URL` | no | Default `ArknightsAssets/ArknightsGamedata` EN excel base URL (data source for `/arknights`) |
@@ -101,6 +102,12 @@ Same idea for **Genshin Impact**: start typing (`furina`, `raiden`, `フリー�
 
 Data and images come from [nanoka.cc](https://gi.nanoka.cc) (unofficial, free, non-commercial; game content © HoYoverse / COGNOSPHERE). Point `GENSHIN_API_URL` at a mirror to switch.
 
+## `/hi3 <name>`
+
+Search **Honkai Impact 3rd** by battlesuit or character name. Try `Herrscher of Time` or `Kiana Kaslana`. The reply shows the battlesuit's rank, type, damage, weapon class, Astral Ring when applicable, and a skill preview.
+
+The bot loads the catalog from the [Honkai Impact 3 Wiki](https://honkaiimpact3.fandom.com/wiki/Battlesuits). Set `HI3_API_URL` to use a compatible MediaWiki mirror.
+
 ## `/hsr <name>`
 
 Same idea for **Honkai: Star Rail**: start typing (`acheron`, `firefly`, `stelle ice`, `aglaea`, `黄泉`…) and autocomplete lists matching characters. The reply shows the splash art, Path, Combat Type, rarity, faction, Max Energy, Basic ATK (Lv.6), Skill / Ultimate / Talent (Lv.10), Technique, Memosprite skills (for Remembrance) and Bonus Abilities (A2/A4/A6 Traces) with icons.
@@ -147,11 +154,12 @@ Data and images come from [nanoka.cc](https://nte.nanoka.cc) (unofficial, free, 
 - **`/e7 <name>`** — **Epic Seven** Heroes (rarity, element, class, zodiac, Lv.60 awakened stats, S1–S3 skills & Soulburn; data from Fribbels & `epic7db.com`).
 - **`/gbf <name>`** — **Granblue Fantasy** Characters (rarity, element, race, weapon specialties, max stats, Charge Attack, Active & Support skills with official art; data from `granblue.team`).
 
-## `/weapon <wuwa|genshin|hsr|zzz|endfield|azurlane|nte|limbus|r1999|pgr|uma|gfl2|e7|gbf> <name>`
+## `/weapon <wuwa|genshin|hi3|hsr|zzz|endfield|azurlane|nte|limbus|r1999|pgr|uma|gfl2|e7|gbf> <name>`
 
 Weapon, Light Cone, W-Engine, Arc, E.G.O, Psychube, Artifact, Support Card and Equipment lookup separated by game (all with autocomplete, max-level stats, passives and icons):
 - `/weapon wuwa <name>` — Wuthering Waves weapons (Lv.90 stats, R1 → R5)
 - `/weapon genshin <name>` — Genshin Impact weapons (Lv.90 stats, R1 & R5)
+- `/weapon hi3 <name>` — Honkai Impact 3rd weapons and PRI-ARMs with rarity, ATK, CRT, and effects
 - `/weapon hsr <name>` — Honkai: Star Rail Light Cones (Lv.80 HP/ATK/DEF, S1 → S5)
 - `/weapon zzz <name>` — Zenless Zone Zero W-Engines (Lv.60 stats, U1 & U5)
 - `/weapon endfield <name>` — Arknights: Endfield weapons (Lv.90 ATK, weapon skills Lv.1 → Lv.9)
