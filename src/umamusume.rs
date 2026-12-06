@@ -6,12 +6,14 @@ use serde_json::Value;
 use std::collections::HashMap;
 use tracing::warn;
 
+/// Characters (uma musume) and Support Cards, loaded together by `fetch_index`.
 #[derive(Default)]
 pub struct UmaIndex {
     pub chars: Vec<UmaCharEntry>,
     pub supports: Vec<UmaSupportEntry>,
 }
 
+/// One character in autocomplete. `va` is the voice actor, which is also searchable.
 pub struct UmaCharEntry {
     pub id: String,
     pub name: String,
@@ -30,6 +32,7 @@ impl Searchable for UmaCharEntry {
     fn order(&self) -> u64 { self.order }
 }
 
+/// Everything the character embed shows. `colour` is the character's accent colour.
 pub struct UmaCharView {
     pub name: String,
     pub url: String,
@@ -46,6 +49,7 @@ pub struct UmaCharView {
     pub portrait: Option<String>,
 }
 
+/// One Support Card in autocomplete. `order` puts SSR first, then by position in the data.
 pub struct UmaSupportEntry {
     pub id: String,
     pub name: String,
@@ -65,6 +69,7 @@ impl Searchable for UmaSupportEntry {
     fn order(&self) -> u64 { self.order }
 }
 
+/// Everything the Support Card embed shows. `hints` and `event_skills` are skill names.
 pub struct UmaSupportView {
     pub name: String,
     pub url: String,
@@ -81,10 +86,12 @@ fn st(v: &Value) -> &str {
     v.as_str().unwrap_or("")
 }
 
+/// Parses "#RRGGBB" into a colour. Falls back to the game's pink when the value is bad.
 fn parse_hex_colour(s: &str) -> u32 {
     u32::from_str_radix(s.trim().trim_start_matches('#'), 16).unwrap_or(0xEE6DCB)
 }
 
+/// Rarity code to label and sort weight. Higher weight sorts first.
 fn rarity_label(r: &str) -> (&'static str, u64) {
     match r {
         "3" => ("SSR", 3),
@@ -94,6 +101,7 @@ fn rarity_label(r: &str) -> (&'static str, u64) {
     }
 }
 
+/// "story_event" -> "Story Event". Same idea as the other "pretty" helpers.
 fn pretty_word(s: &str) -> String {
     s.split('_')
         .filter(|p| !p.is_empty())
@@ -108,6 +116,7 @@ fn pretty_word(s: &str) -> String {
         .join(" ")
 }
 
+/// Builds an id-to-name lookup for skills, so support cards can show skill names instead of ids.
 fn parse_skill_map(v: &Value) -> HashMap<String, String> {
     let mut map = HashMap::new();
     if let Some(arr) = v.as_array() {
@@ -122,6 +131,9 @@ fn parse_skill_map(v: &Value) -> HashMap<String, String> {
     map
 }
 
+/// Turns a list of skill references into skill names. A reference can be a bare id, a number, or
+/// an object with an `id`. Unknown ids and repeats are dropped. The list can also be wrapped in
+/// an object under `hint_skills`.
 fn resolve_skill_ids(v: &Value, skills: &HashMap<String, String>) -> Vec<String> {
     let mut out = Vec::new();
     let collect_from = |arr: &[Value], out: &mut Vec<String>| {
@@ -151,6 +163,8 @@ fn resolve_skill_ids(v: &Value, skills: &HashMap<String, String>) -> Vec<String>
     out
 }
 
+/// Builds the character list. Three sizes are only shown when all three numbers are present.
+/// `order` is the position in the data (1-based).
 fn parse_chars(v: &Value) -> Result<Vec<UmaCharEntry>> {
     let arr = v.as_array().context("umamusume characters was not a JSON array")?;
     let mut out = Vec::with_capacity(arr.len());
@@ -216,6 +230,7 @@ fn parse_chars(v: &Value) -> Result<Vec<UmaCharEntry>> {
             String::new()
         };
 
+        // The first visual gives the full portrait and the small thumbnail.
         let first_vis = c["visual"].as_array().and_then(|a| a.first());
         let portrait = first_vis
             .and_then(|v| v["image"].as_str())
@@ -257,6 +272,7 @@ fn parse_chars(v: &Value) -> Result<Vec<UmaCharEntry>> {
     Ok(out)
 }
 
+/// Builds the Support Card list. Hints and event skills are resolved to names using `skills`.
 fn parse_supports(v: &Value, skills: &HashMap<String, String>) -> Result<Vec<UmaSupportEntry>> {
     let arr = v.as_array().context("umamusume supports was not a JSON array")?;
     let mut out = Vec::with_capacity(arr.len());
@@ -308,6 +324,9 @@ fn parse_supports(v: &Value, skills: &HashMap<String, String>) -> Result<Vec<Uma
     Ok(out)
 }
 
+/// Downloads characters, support cards, and the skill list in parallel. Characters are required.
+/// The skill list is optional: without it, support cards show no skill names. Support card failures
+/// are logged, and the list is left empty.
 pub async fn fetch_index(http: &Client, base: &str) -> Result<UmaIndex> {
     let chars_fut = async {
         http.get(format!("{base}/cgfw/getgacha?game=umamusume&type=characters"))

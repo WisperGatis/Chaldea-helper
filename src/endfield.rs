@@ -7,12 +7,14 @@ use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 use tracing::warn;
 
+/// Operators and weapons for the Endfield commands, loaded together by `fetch_index`.
 #[derive(Default)]
 pub struct EndfieldIndex {
     pub chars: Vec<EndfieldCharEntry>,
     pub weapons: Vec<EndfieldWeaponEntry>,
 }
 
+/// One operator in autocomplete. `view` is the pre-built embed data.
 pub struct EndfieldCharEntry {
     pub id: String,
     pub name: String,
@@ -34,6 +36,7 @@ impl Searchable for EndfieldCharEntry {
     fn order(&self) -> u64 { self.order }
 }
 
+/// One skill, talent group, or ultimate on an operator's page.
 pub struct EfSkill {
     pub label: String,
     pub name: String,
@@ -41,6 +44,7 @@ pub struct EfSkill {
     pub meta: String,
 }
 
+/// Everything the operator embed shows.
 pub struct EndfieldCharView {
     pub name: String,
     pub url: String,
@@ -56,6 +60,7 @@ pub struct EndfieldCharView {
     pub skills: Vec<EfSkill>,
 }
 
+/// One weapon in autocomplete.
 pub struct EndfieldWeaponEntry {
     pub id: String,
     pub name: String,
@@ -75,6 +80,7 @@ impl Searchable for EndfieldWeaponEntry {
     fn order(&self) -> u64 { self.order }
 }
 
+/// Everything the weapon embed shows. `skills` is a list of (name, description) pairs.
 pub struct EndfieldWeaponView {
     pub name: String,
     pub url: String,
@@ -86,16 +92,19 @@ pub struct EndfieldWeaponView {
     pub icon: Option<String>,
 }
 
+/// Reads a JSON string as &str, or "" if it isn't one.
 fn st(v: &Value) -> &str {
     v.as_str().unwrap_or("")
 }
 
+/// Rarity can come as a number or a numeric string. Anything unreadable becomes 0.
 fn parse_u8_val(v: &Value) -> u8 {
     v.as_u64()
         .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
         .unwrap_or(0) as u8
 }
 
+/// Some fields arrive as a JSON object and others as a string containing JSON. This accepts both.
 fn parse_obj_or_json_str(v: &Value) -> Option<Value> {
     if v.is_object() {
         Some(v.clone())
@@ -106,6 +115,8 @@ fn parse_obj_or_json_str(v: &Value) -> Option<Value> {
     }
 }
 
+/// Cleans Endfield description markup: fills `{var:format}` placeholders from the skill's
+/// numbers, turns highlighted tags into bold, and removes leftover tags.
 struct Cleaner {
     bold_re: Regex,
     tag_re: Regex,
@@ -121,6 +132,8 @@ impl Cleaner {
         }
     }
 
+    /// Formats one number. A format with '%' shows a percentage. "0" or whole values print
+    /// without decimals. Anything else gets one decimal place.
     fn fmt_val(val: f64, fmt: &str) -> String {
         if fmt.contains('%') {
             let pct = val * 100.0;
@@ -136,6 +149,7 @@ impl Cleaner {
         }
     }
 
+    /// Renders a description with one value per placeholder (used for a single level).
     fn clean(&self, raw: &str, vars: &HashMap<String, f64>) -> String {
         let s = raw.replace("\\n", "\n");
         let s = self.var_re.replace_all(&s, |caps: &regex::Captures| {
@@ -153,6 +167,7 @@ impl Cleaner {
         s.trim().to_string()
     }
 
+    /// Like `clean`, but shows "first → max" when a value changes between level 1 and max level.
     fn clean_range(&self, raw: &str, v1: &HashMap<String, f64>, v_max: &HashMap<String, f64>) -> String {
         let s = raw.replace("\\n", "\n");
         let s = self.var_re.replace_all(&s, |caps: &regex::Captures| {
@@ -177,6 +192,7 @@ impl Cleaner {
     }
 }
 
+/// Turns a JSON object of numbers (or numeric strings) into a map with lowercase keys.
 fn json_map_to_f64(v: &Value) -> HashMap<String, f64> {
     let mut map = HashMap::new();
     if let Some(obj) = v.as_object() {
@@ -189,6 +205,8 @@ fn json_map_to_f64(v: &Value) -> HashMap<String, f64> {
     map
 }
 
+/// Picks the placeholder values for a skill, using the newest source the data has. It tries
+/// `descriptionVariables`, then the last level's `stats`, then its `blackboard`.
 fn latest_vars(skill: &Value) -> HashMap<String, f64> {
     if let Some(arr) = skill["descriptionVariables"].as_array() {
         if let Some(last) = arr.last() {
@@ -213,6 +231,7 @@ fn latest_vars(skill: &Value) -> HashMap<String, f64> {
     HashMap::new()
 }
 
+/// Gives each skill type a sort position (basic, battle, combo, ultimate) and a display label.
 fn skill_order_and_label(skill_type: &str) -> (u8, &'static str) {
     match skill_type {
         "Normal Attack" => (0, "Basic Attack"),
@@ -223,6 +242,7 @@ fn skill_order_and_label(skill_type: &str) -> (u8, &'static str) {
     }
 }
 
+/// Builds the operator list: stats, skills, talents, and search text for each operator.
 fn parse_chars(v: &Value) -> Result<Vec<EndfieldCharEntry>> {
     let arr = v.as_array().context("endfield characters was not a JSON array")?;
     let cleaner = Cleaner::new();
@@ -265,7 +285,7 @@ fn parse_chars(v: &Value) -> Result<Vec<EndfieldCharEntry>> {
         };
         let portrait = format!("https://static.dotgg.gg/endfield/characters/{id}.webp");
 
-        // Deduplicate combat skills by groupId and order them canonically.
+        // Deduplicate combat skills by groupId (one per group, the first seen) and order them canonically.
         let mut raw_skills: Vec<(u8, EfSkill)> = Vec::new();
         let mut seen_groups = Vec::new();
         if let Some(sk_arr) = c["skills"].as_array() {
@@ -309,7 +329,8 @@ fn parse_chars(v: &Value) -> Result<Vec<EndfieldCharEntry>> {
         raw_skills.sort_by_key(|(ord, _)| *ord);
         let mut skills: Vec<EfSkill> = raw_skills.into_iter().map(|(_, s)| s).collect();
 
-        // Combine highest-level talents into a single embed.
+        // Talents: for each talent slot (index), keep the highest level version. BTreeMap keeps
+        // the slots in order.
         if let Some(t_arr) = c["talents"].as_array() {
             let mut best: BTreeMap<u64, (u64, &Value)> = BTreeMap::new();
             for t in t_arr {
@@ -338,6 +359,7 @@ fn parse_chars(v: &Value) -> Result<Vec<EndfieldCharEntry>> {
             }
         }
 
+        // Search text includes the internal codename, so either name works.
         let codename = st(&c["codename"]);
         let order = (rarity as u64) * 1000 + (idx as u64);
         let text = format!("{name} {codename} {class} {element} {weapon_type} {faction} {rarity}star");
@@ -372,6 +394,7 @@ fn parse_chars(v: &Value) -> Result<Vec<EndfieldCharEntry>> {
     Ok(out)
 }
 
+/// Builds the weapon list. Each weapon's skills are shown with their values from level 1 to max.
 fn parse_weapons(v: &Value) -> Result<Vec<EndfieldWeaponEntry>> {
     let arr = v.as_array().context("endfield weapons was not a JSON array")?;
     let cleaner = Cleaner::new();
@@ -459,6 +482,8 @@ fn parse_weapons(v: &Value) -> Result<Vec<EndfieldWeaponEntry>> {
     Ok(out)
 }
 
+/// Downloads operators and weapons in parallel. Operators are required. Weapons are optional,
+/// so a weapon failure is logged and the operator list still loads.
 pub async fn fetch_index(http: &Client, base: &str) -> Result<EndfieldIndex> {
     let chars_fut = async {
         http.get(format!("{base}/cgfw/getgacha?game=endfield&type=characters"))

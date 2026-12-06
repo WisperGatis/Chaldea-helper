@@ -5,12 +5,15 @@ use serde_json::{json, Value};
 
 const SIERO_CDN: &str = "https://siero-img.s3-us-west-2.amazonaws.com";
 
+/// Character and weapon search results. Unlike the other games, GBF has no bulk list.
+/// The index is built from a broad search with an empty query.
 #[derive(Clone, Debug, Default)]
 pub struct GbfIndex {
     pub chars: Vec<CharHit>,
     pub weapons: Vec<WeaponHit>,
 }
 
+/// One character search hit. `season` is the event or series name, used to tell variants apart.
 #[derive(Clone, Debug)]
 pub struct CharHit {
     pub granblue_id: String,
@@ -21,6 +24,7 @@ pub struct CharHit {
 }
 
 impl CharHit {
+    /// Autocomplete label, e.g. "Narmaya [Halloween] (SSR Wind)".
     pub fn choice_label(&self) -> String {
         let mut label = self.name.clone();
         if !self.season.is_empty() {
@@ -30,6 +34,7 @@ impl CharHit {
     }
 }
 
+/// One weapon search hit. `proficiency` is the weapon type (Sabre, Dagger, ...) as a code.
 #[derive(Clone, Debug)]
 pub struct WeaponHit {
     pub granblue_id: String,
@@ -40,6 +45,7 @@ pub struct WeaponHit {
 }
 
 impl WeaponHit {
+    /// Autocomplete label, e.g. "Luminiera Sword (SSR Light Sabre)".
     pub fn choice_label(&self) -> String {
         format!(
             "{} ({} {} {})",
@@ -51,12 +57,14 @@ impl WeaponHit {
     }
 }
 
+/// One character skill: its kind (Charge Attack, Skill 1, Support 2...), name and text.
 pub struct GbfSkill {
     pub kind: String,
     pub name: String,
     pub description: String,
 }
 
+/// Everything the /gbf character embed shows.
 pub struct CharView {
     pub granblue_id: String,
     pub name: String,
@@ -72,6 +80,7 @@ pub struct CharView {
     pub colour: u32,
 }
 
+/// Everything the /gbf weapon embed shows. `skills` is a list of (name, description) pairs.
 pub struct WeaponView {
     pub granblue_id: String,
     pub name: String,
@@ -86,6 +95,8 @@ pub struct WeaponView {
     pub colour: u32,
 }
 
+/// Builds the seed index used for autocomplete: an empty-query search for characters and weapons.
+/// Both must succeed.
 pub async fn fetch_seed_index(http: &Client, base: &str) -> Result<GbfIndex> {
     let (chars, weapons) = tokio::try_join!(
         search_characters(http, base, ""),
@@ -94,6 +105,8 @@ pub async fn fetch_seed_index(http: &Client, base: &str) -> Result<GbfIndex> {
     Ok(GbfIndex { chars, weapons })
 }
 
+/// POSTs a search to the hensei API and returns the character hits. The API does the matching,
+/// so this doesn't filter anything itself.
 pub async fn search_characters(http: &Client, base: &str, query: &str) -> Result<Vec<CharHit>> {
     let base = base.trim_end_matches('/');
     let body = json!({ "search": { "query": query } });
@@ -138,6 +151,7 @@ pub async fn search_characters(http: &Client, base: &str, query: &str) -> Result
     Ok(out)
 }
 
+/// Same as `search_characters`, for weapons.
 pub async fn search_weapons(http: &Client, base: &str, query: &str) -> Result<Vec<WeaponHit>> {
     let base = base.trim_end_matches('/');
     let body = json!({ "search": { "query": query } });
@@ -178,6 +192,8 @@ pub async fn search_weapons(http: &Client, base: &str, query: &str) -> Result<Ve
     Ok(out)
 }
 
+/// Fetches a character's full record and turns it into the embed view. Skills come out in the
+/// order: Charge Attack, then Skills 1-4, then Support skills.
 pub async fn fetch_character(http: &Client, base: &str, granblue_id: &str) -> Result<CharView> {
     let base = base.trim_end_matches('/');
     let d: Value = http
@@ -198,6 +214,7 @@ pub async fn fetch_character(http: &Client, base: &str, granblue_id: &str) -> Re
     let rarity_n = d.get("rarity").and_then(Value::as_u64).unwrap_or(3) as u8;
     let element_n = d.get("element").and_then(Value::as_u64).unwrap_or(0) as u8;
 
+    // Subtitle: the season (event) name, then any series names except "Standard".
     let mut sub_parts = Vec::new();
     if let Some(season) = d.get("season_name").and_then(Value::as_str).filter(|s| !s.is_empty()) {
         sub_parts.push(season.to_string());
@@ -236,6 +253,7 @@ pub async fn fetch_character(http: &Client, base: &str, granblue_id: &str) -> Re
         })
         .unwrap_or_default();
 
+    // Stats use the highest unlocked tier available: transcendence, then ULB, FLB, then base max.
     let max_atk = best_stat(
         d.get("atk"),
         &["max_atk_transcendence", "max_atk_ulb", "max_atk_flb", "max_atk"],
@@ -255,7 +273,7 @@ pub async fn fetch_character(http: &Client, base: &str, granblue_id: &str) -> Re
 
     let mut skills = Vec::new();
     if let Some(arr) = d.get("skills").and_then(Value::as_array) {
-        // Order: ougi first, then ability by position, then support by position
+        // Order: ougi (charge attack) first, then ability by position, then support by position.
         let mut sorted: Vec<&Value> = arr.iter().collect();
         sorted.sort_by_key(|sk| {
             let kind_ord = match sk.get("kind").and_then(Value::as_str).unwrap_or("") {
@@ -276,6 +294,7 @@ pub async fn fetch_character(http: &Client, base: &str, granblue_id: &str) -> Re
                 "support" => format!("Support {pos}"),
                 other => other.to_string(),
             };
+            // Each skill has a list of versions. The last one is the current version.
             let Some(ver) = sk
                 .get("versions")
                 .and_then(Value::as_array)
@@ -283,6 +302,7 @@ pub async fn fetch_character(http: &Client, base: &str, granblue_id: &str) -> Re
             else {
                 continue;
             };
+            // Prefer English text, falling back to Japanese.
             let sk_name = ver
                 .pointer("/name/en")
                 .and_then(Value::as_str)
@@ -297,6 +317,7 @@ pub async fn fetch_character(http: &Client, base: &str, granblue_id: &str) -> Re
                 .unwrap_or("")
                 .trim()
                 .replace('\n', " ");
+            // Keep the skill if either part is present.
             if !sk_name.is_empty() || !sk_desc.is_empty() {
                 skills.push(GbfSkill {
                     kind,
@@ -307,6 +328,7 @@ pub async fn fetch_character(http: &Client, base: &str, granblue_id: &str) -> Re
         }
     }
 
+    // Link to the wiki page if there is one, otherwise to the granblue.team database.
     let url = d
         .pointer("/wiki/en")
         .and_then(Value::as_str)
@@ -330,6 +352,7 @@ pub async fn fetch_character(http: &Client, base: &str, granblue_id: &str) -> Re
     })
 }
 
+/// Fetches a weapon's record and builds its embed view. Uses the same version and fallback logic as characters.
 pub async fn fetch_weapon(http: &Client, base: &str, granblue_id: &str) -> Result<WeaponView> {
     let base = base.trim_end_matches('/');
     let d: Value = http
@@ -424,6 +447,7 @@ pub async fn fetch_weapon(http: &Client, base: &str, granblue_id: &str) -> Resul
     })
 }
 
+/// Returns the first key in `keys` that has a non-zero value, in priority order.
 fn best_stat(obj: Option<&Value>, keys: &[&str]) -> Option<u64> {
     let map = obj?.as_object()?;
     for k in keys {
@@ -434,6 +458,7 @@ fn best_stat(obj: Option<&Value>, keys: &[&str]) -> Option<u64> {
     None
 }
 
+/// Rarity code to name: 1 = R, 2 = SR, 3 = SSR.
 pub fn rarity_str(r: u8) -> &'static str {
     match r {
         1 => "R",
@@ -443,6 +468,7 @@ pub fn rarity_str(r: u8) -> &'static str {
     }
 }
 
+/// Element code to name. 0 (and anything unknown) means "Any".
 pub fn element_str(e: u8) -> &'static str {
     match e {
         1 => "Fire",
@@ -455,6 +481,7 @@ pub fn element_str(e: u8) -> &'static str {
     }
 }
 
+/// Weapon type code to name. Unknown codes become "None".
 pub fn proficiency_str(p: u8) -> &'static str {
     match p {
         1 => "Sabre",
@@ -471,6 +498,7 @@ pub fn proficiency_str(p: u8) -> &'static str {
     }
 }
 
+/// Race code to name. Unknown codes become "Unknown".
 pub fn race_str(r: u8) -> &'static str {
     match r {
         1 => "Human",
@@ -483,6 +511,7 @@ pub fn race_str(r: u8) -> &'static str {
     }
 }
 
+/// Embed accent colour for each element.
 fn element_colour(e: u8) -> u32 {
     match e {
         1 => 0xE74C3C, // Fire

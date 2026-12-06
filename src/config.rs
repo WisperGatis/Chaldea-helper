@@ -1,12 +1,15 @@
 use anyhow::{bail, Context, Result};
 use std::{env, path::PathBuf, time::Duration};
 
+/// One game's daily reset: when it happens and what to tell players to do.
 pub struct ResetGame {
     pub name: &'static str,
     pub secs: u64, // seconds after 00:00 UTC
     pub checklist: &'static str,
 }
 
+/// Reads an "HH:MM" UTC time from env var `name` (or `default`) and returns it as seconds
+/// since midnight UTC. Rejects anything that isn't a real time of day.
 fn hhmm(name: &str, default: &str) -> Result<u64> {
     let v = var(name).unwrap_or_else(|| default.into());
     let (h, m) = v.split_once(':').with_context(|| format!("{name} must look like HH:MM (UTC)"))?;
@@ -17,6 +20,9 @@ fn hhmm(name: &str, default: &str) -> Result<u64> {
     Ok(h * 3600 + m * 60)
 }
 
+/// Every setting the bot needs, read once at startup. Fields are grouped roughly as:
+/// NIKKE/update checks, then one `*_api` base URL per game for /commands, then Discord
+/// destinations, then reset reminders and misc.
 pub struct Config {
     pub nikke_check: bool,
     pub nikke_api: String,
@@ -50,18 +56,23 @@ pub struct Config {
     pub blackmod_regex: String,
     pub interval: Duration,
     pub atlas_check: bool,
+    pub fgo_events: bool,
     pub state_path: PathBuf,
     pub ping_role_id: Option<u64>,
     pub enable_commands: bool,
 }
 
+/// Reads an env var, treating empty or whitespace-only values the same as unset.
 fn var(name: &str) -> Option<String> {
     env::var(name).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
 }
 
 impl Config {
+    /// Builds the config from `.env` (if present) and the process environment.
     pub fn from_env() -> Result<Self> {
         // Optional local .env file (git-ignored); real env vars win.
+        // This is a minimal parser: KEY=VALUE per line, '#' starts a comment line,
+        // and surrounding double quotes on the value are stripped. Nothing fancier.
         if let Ok(text) = std::fs::read_to_string(".env") {
             for line in text.lines() {
                 let line = line.trim();
@@ -69,6 +80,7 @@ impl Config {
                     continue;
                 }
                 if let Some((k, v)) = line.split_once('=') {
+                    // Only set the variable if the real environment doesn't already have it.
                     if env::var_os(k.trim()).is_none() {
                         env::set_var(k.trim(), v.trim().trim_matches('"'));
                     }
@@ -76,6 +88,7 @@ impl Config {
             }
         }
 
+        // The bot token is the one setting with no default: without it nothing can start.
         let token = var("DISCORD_TOKEN").context("DISCORD_TOKEN is not set")?;
         let channel_id = var("DISCORD_CHANNEL_ID")
             .map(|v| v.parse().context("DISCORD_CHANNEL_ID must be a number"))
@@ -92,12 +105,16 @@ impl Config {
         if hours < 0.05 {
             bail!("CHECK_INTERVAL_HOURS too small (min 0.05)");
         }
+        // On/off switches. Anything except "false" or "0" counts as on. Missing means on.
         let atlas_check = var("ATLAS_CHECK").map(|v| v != "false" && v != "0").unwrap_or(true);
+        let fgo_events = var("FGO_EVENTS").map(|v| v != "false" && v != "0").unwrap_or(true);
         let blackmod_url = var("BLACKMOD_URL");
         let nikke_check = var("NIKKE_CHECK").map(|v| v != "false" && v != "0").unwrap_or(true);
+        // Refuse to start with nothing to watch, since the poller would do nothing useful.
         if blackmod_url.is_none() && !atlas_check && !nikke_check {
             bail!("Nothing to watch: set BLACKMOD_URL, ATLAS_CHECK=true or NIKKE_CHECK=true");
         }
+        // Build the list of daily-reset games. Each one's time can be moved with its own env var.
         let mut reset_games = Vec::new();
         if var("RESET_REMINDERS").map(|v| v != "false" && v != "0").unwrap_or(true) {
             let want = var("RESET_GAMES").unwrap_or_else(|| "fgo,nikke".into()).to_lowercase();
@@ -114,6 +131,10 @@ impl Config {
                 }
             }
         }
+        // Assemble the final struct. The `*_api` URLs below all follow one pattern: take the
+        // env override or the built-in default, then strip any trailing '/' so later code can
+        // append paths with a simple "{base}/path". Hi3 is the one exception: it uses a
+        // constant from hi3.rs and skips the trim.
         Ok(Self {
             token,
             channel_id,
@@ -121,8 +142,11 @@ impl Config {
             blackmod_url,
             blackmod_regex: var("BLACKMOD_VERSION_REGEX")
                 .unwrap_or_else(|| r"[Vv]ersion[^0-9]{0,20}(\d+\.\d+\.\d+)".into()),
+            // CHECK_INTERVAL_HOURS may be fractional (e.g. 0.5); convert to a Duration.
             interval: Duration::from_secs_f64(hours * 3600.0),
             atlas_check,
+            fgo_events,
+            // Where state.json lives. The Docker image points this at /data.
             state_path: var("STATE_PATH").unwrap_or_else(|| "state.json".into()).into(),
             nikke_check,
             nikke_api: var("NIKKE_API_URL").unwrap_or_else(|| "https://nikke-api.pages.dev".into()).trim_end_matches('/').to_string(),
@@ -157,6 +181,7 @@ impl Config {
             nikke_bundle_id: var("NIKKE_BUNDLE_ID").unwrap_or_else(|| "com.proximabeta.nikke".into()),
             nikke_country: var("NIKKE_STORE_COUNTRY").unwrap_or_else(|| "us".into()),
             reset_games,
+            // 0 disables the "resets soon" heads-up. Otherwise it's minutes before reset.
             reset_warn_minutes: var("RESET_WARN_MINUTES").map(|v| v.parse()).transpose().context("RESET_WARN_MINUTES must be a number")?.unwrap_or(0),
             enable_commands: var("ENABLE_COMMANDS").map(|v| v != "false" && v != "0").unwrap_or(true),
             ping_role_id: var("PING_ROLE_ID").and_then(|v| v.parse().ok()),

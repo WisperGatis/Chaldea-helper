@@ -7,6 +7,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 use tracing::warn;
 
+/// Agents, W-Engines (weapons) and the noun map used to fill in `<Term:id>` tags.
 #[derive(Default)]
 pub struct ZzzIndex {
     pub version: String,
@@ -15,6 +16,7 @@ pub struct ZzzIndex {
     pub nouns: HashMap<String, String>,
 }
 
+/// One agent in autocomplete. `order` is the agent id.
 pub struct AgentEntry {
     pub id: u64,
     pub name: String,
@@ -35,6 +37,7 @@ impl Searchable for AgentEntry {
     fn order(&self) -> u64 { self.order }
 }
 
+/// One W-Engine in autocomplete. Higher rank sorts first, then by id.
 pub struct WEngineEntry {
     pub id: u64,
     pub name: String,
@@ -54,6 +57,8 @@ impl Searchable for WEngineEntry {
     fn order(&self) -> u64 { self.order }
 }
 
+/// Everything the W-Engine embed shows. `talent_u5` is only set when the level-5 text differs
+/// from level 1.
 pub struct WEngineView {
     pub name: String,
     pub jp_name: Option<String>,
@@ -68,12 +73,15 @@ pub struct WEngineView {
     pub icon: Option<String>,
 }
 
+/// One skill block in the agent embed. `icon` is a full URL.
 pub struct Skill {
     pub label: String,
     pub desc: String,
     pub icon: String,
 }
 
+/// Everything the agent embed shows. `element_id` is the numeric element code, and
+/// `has_potential` is true when the agent has awakening data.
 pub struct AgentView {
     pub name: String,
     pub jp_name: Option<String>,
@@ -94,6 +102,7 @@ fn st(v: &Value) -> &str {
     v.as_str().unwrap_or("")
 }
 
+/// Rank code to letter (4 = S, 3 = A, 2 = B). Anything else becomes "?".
 fn rank_label(rank: u64) -> &'static str {
     match rank {
         4 => "S",
@@ -103,6 +112,7 @@ fn rank_label(rank: u64) -> &'static str {
     }
 }
 
+/// Specialty (combat role) code to name.
 fn specialty_label(id: u64) -> &'static str {
     match id {
         1 => "Attack",
@@ -116,6 +126,7 @@ fn specialty_label(id: u64) -> &'static str {
     }
 }
 
+/// Element code to name. The codes are 200-205 for the base elements and 300 for Lumiflux.
 fn element_label(id: u64) -> &'static str {
     match id {
         200 => "Physical",
@@ -129,6 +140,7 @@ fn element_label(id: u64) -> &'static str {
     }
 }
 
+/// The first string value of an object like `{"1": "Attack"}`. Returns "" when empty.
 fn first_map_val(v: &Value) -> String {
     v.as_object()
         .and_then(|m| m.values().next())
@@ -137,6 +149,7 @@ fn first_map_val(v: &Value) -> String {
         .to_string()
 }
 
+/// The first key of an object like `{"200": "Physical"}`, read as a number. Returns 0 when it's missing.
 fn first_map_key_u64(v: &Value) -> u64 {
     v.as_object()
         .and_then(|m| m.keys().next())
@@ -144,6 +157,7 @@ fn first_map_key_u64(v: &Value) -> u64 {
         .unwrap_or(0)
 }
 
+/// Builds the agent list from the nanoka object (keyed by id). Entries without an English name are skipped.
 fn parse_agents(v: &Value) -> Result<Vec<AgentEntry>> {
     let obj = v.as_object().context("zzz character list was not a JSON object")?;
     let mut out = Vec::with_capacity(obj.len());
@@ -177,6 +191,7 @@ fn parse_agents(v: &Value) -> Result<Vec<AgentEntry>> {
     Ok(out)
 }
 
+/// Builds the W-Engine list. Same shape as the agent list. The sort key puts rank first.
 fn parse_wengines(v: &Value) -> Result<Vec<WEngineEntry>> {
     let obj = v.as_object().context("zzz weapon list was not a JSON object")?;
     let mut out = Vec::with_capacity(obj.len());
@@ -210,6 +225,7 @@ fn parse_wengines(v: &Value) -> Result<Vec<WEngineEntry>> {
     Ok(out)
 }
 
+/// Builds the noun id-to-name map, keeping only entries that have a name.
 fn parse_nouns(v: &Value) -> HashMap<String, String> {
     v.as_object()
         .map(|m| {
@@ -223,6 +239,8 @@ fn parse_nouns(v: &Value) -> HashMap<String, String> {
         .unwrap_or_default()
 }
 
+/// Looks up the current ZZZ data version, then downloads agents, W-Engines and nouns in parallel.
+/// Agents are required. W-Engines and nouns are optional. Without nouns, `<Term>` tags fall back to their inner text.
 pub async fn fetch_index(http: &Client, base: &str) -> Result<ZzzIndex> {
     let manifest: Value = http
         .get(format!("{base}/manifest.json"))
@@ -271,6 +289,8 @@ pub async fn fetch_index(http: &Client, base: &str) -> Result<ZzzIndex> {
     Ok(ZzzIndex { version, agents, wengines, nouns })
 }
 
+/// Turns ZZZ's markup into Discord text. Terms become bold, icon tags become labels like
+/// `[Dodge]`, green highlights become bold, and remaining tags are removed.
 struct Cleaner {
     term_re: Regex,
     icon_re: Regex,
@@ -288,6 +308,8 @@ impl Cleaner {
         }
     }
 
+    /// Cleans one piece of text. `<Term:id>` uses its inner text when there is some, otherwise the
+    /// noun map's name for that id.
     fn clean(&self, raw: &str, nouns: &HashMap<String, String>) -> String {
         let s = self.term_re.replace_all(raw, |caps: &regex::Captures| {
             let inner = caps[2].trim();
@@ -299,6 +321,7 @@ impl Cleaner {
                 String::new()
             }
         });
+        // Icon names map to in-game button names. Unknown icons are removed.
         let s = self.icon_re.replace_all(&s, |caps: &regex::Captures| {
             let k = &caps[1];
             if k == "Icon_Normal" {
@@ -323,6 +346,8 @@ impl Cleaner {
     }
 }
 
+/// Whether a skill variant applies to the chosen awakening. Items with no potential list always
+/// apply. With a max potential, the item must list it. Without one, it must list 0 (base).
 fn matches_potential(item: &Value, max_pot: Option<u64>) -> bool {
     let Some(arr) = item["potential"].as_array() else {
         return true;
@@ -336,12 +361,16 @@ fn matches_potential(item: &Value, max_pot: Option<u64>) -> bool {
     }
 }
 
+/// Builds the agent embed. Takes the Core Skill and the five combat skills, using the awakening
+/// variant when the agent has one.
 fn parse_view(base: &str, id: u64, c: &Value, jp_name: Option<String>, nouns: &HashMap<String, String>) -> AgentView {
     let cleaner = Cleaner::new();
+    // The highest awakening (potential) id. None when the agent has no awakening.
     let max_pot = c["potential"]
         .as_array()
         .and_then(|a| a.iter().filter_map(|x| x.as_u64()).max());
 
+    // Prefer the full in-game name, otherwise the short one.
     let full_name = st(&c["partner_info"]["full_name"]);
     let short_name = st(&c["name"]);
     let name = if !full_name.is_empty() { full_name } else { short_name }.to_string();
@@ -350,6 +379,7 @@ fn parse_view(base: &str, id: u64, c: &Value, jp_name: Option<String>, nouns: &H
     let specialty = first_map_val(&c["weapon_type"]);
     let element_id = first_map_key_u64(&c["element_type"]);
     let base_elem = first_map_val(&c["element_type"]);
+    // A special element (e.g. Frost on an Ice agent) is shown as "Special (Base)".
     let spec_elem = st(&c["special_element_type"]["name"]);
     let element = if !spec_elem.is_empty() && spec_elem != base_elem {
         format!("{spec_elem} ({base_elem})")
@@ -359,6 +389,7 @@ fn parse_view(base: &str, id: u64, c: &Value, jp_name: Option<String>, nouns: &H
     let hit_type = first_map_val(&c["hit_type"]);
     let faction = first_map_val(&c["camp"]);
 
+    // Portrait comes from the `icon` asset. The thumbnail is the file name from the partner icon path.
     let icon = st(&c["icon"]);
     let portrait = if icon.is_empty() {
         None
@@ -374,7 +405,8 @@ fn parse_view(base: &str, id: u64, c: &Value, jp_name: Option<String>, nouns: &H
 
     let mut skills = Vec::new();
 
-    // 1. Core Skill (max Core level F, preferring awakened potential if present).
+    // 1. Core Skill: the highest level, using the awakened variant when there is one.
+    // Each core description gets the name from the same position in `name`.
     if let Some(levels) = c["passive"]["level"].as_object() {
         let best = levels
             .values()
@@ -406,7 +438,7 @@ fn parse_view(base: &str, id: u64, c: &Value, jp_name: Option<String>, nouns: &H
         }
     }
 
-    // 2. Five combat skills in in-game order.
+    // 2. Five combat skills in in-game order. Each entry in the group is one variant, filtered by awakening.
     const GROUPS: [(&str, &str, &str); 5] = [
         ("basic", "Basic Attack", "Icon_Normal.webp"),
         ("dodge", "Dodge", "Icon_Evade.webp"),
@@ -462,6 +494,7 @@ fn parse_view(base: &str, id: u64, c: &Value, jp_name: Option<String>, nouns: &H
     }
 }
 
+/// Fetches an agent's detail JSON and builds the embed. Returns None on 404.
 pub async fn fetch_view(
     http: &Client,
     base: &str,
@@ -481,6 +514,8 @@ pub async fn fetch_view(
     Ok(Some(parse_view(base, id, &c, jp_name, nouns)))
 }
 
+/// W-Engine stat line at level 60. Base ATK is scaled by the level and star rates from the data
+/// (rates are in 1/10000). The substat is shown after it when present.
 fn format_wengine_stats(w: &Value) -> String {
     let Some(bp) = w["base_property"]["value"].as_f64() else {
         return String::new();
@@ -539,6 +574,7 @@ fn format_wengine_stats(w: &Value) -> String {
     }
 }
 
+/// Builds the W-Engine embed: stats, the talent at levels 1 and 5, and lore.
 fn parse_wengine_view(
     base: &str,
     id: u64,
@@ -586,6 +622,7 @@ fn parse_wengine_view(
     }
 }
 
+/// Fetches a W-Engine's detail JSON and builds the embed. Returns None on 404.
 pub async fn fetch_wengine_view(
     http: &Client,
     base: &str,

@@ -6,6 +6,7 @@ use reqwest::Client;
 use serde_json::Value;
 use tracing::warn;
 
+/// Characters and Arcs (NTE's weapons) with the data `version` they came from.
 #[derive(Default)]
 pub struct NteIndex {
     pub version: String,
@@ -13,6 +14,7 @@ pub struct NteIndex {
     pub weapons: Vec<NteWeaponEntry>,
 }
 
+/// One character in autocomplete. `order` ranks higher rarity first, then higher ids.
 pub struct NteEntry {
     pub id: String,
     pub name: String,
@@ -32,6 +34,7 @@ impl Searchable for NteEntry {
     fn order(&self) -> u64 { self.order }
 }
 
+/// One Arc (weapon) in autocomplete. `sub_stat` is its secondary stat, also searchable.
 pub struct NteWeaponEntry {
     pub id: String,
     pub name: String,
@@ -51,12 +54,14 @@ impl Searchable for NteWeaponEntry {
     fn order(&self) -> u64 { self.order }
 }
 
+/// One ability row in the character embed.
 pub struct NteSkill {
     pub label: String,
     pub name: String,
     pub desc: String,
 }
 
+/// Everything the NTE character embed shows.
 pub struct NteView {
     pub name: String,
     pub jp_name: Option<String>,
@@ -73,6 +78,7 @@ pub struct NteView {
     pub skills: Vec<NteSkill>,
 }
 
+/// Everything the Arc embed shows.
 pub struct NteWeaponView {
     pub name: String,
     pub jp_name: Option<String>,
@@ -90,6 +96,8 @@ fn st(v: &Value) -> &str {
     v.as_str().unwrap_or("")
 }
 
+/// Builds an image URL from a raw asset path. Strips any leading slash and a `.png`/`.webp`
+/// extension, then always appends `.webp`.
 fn asset_url(base: &str, raw: &str) -> Option<String> {
     let trimmed = raw.trim().trim_start_matches('/');
     if trimmed.is_empty() {
@@ -100,6 +108,7 @@ fn asset_url(base: &str, raw: &str) -> Option<String> {
     }
 }
 
+/// Builds the character list from the nanoka object (keyed by id). Entries without an English name are skipped.
 fn parse_chars(v: &Value) -> Result<Vec<NteEntry>> {
     let obj = v.as_object().context("nte character list was not a JSON object")?;
     let mut out = Vec::with_capacity(obj.len());
@@ -131,6 +140,7 @@ fn parse_chars(v: &Value) -> Result<Vec<NteEntry>> {
     Ok(out)
 }
 
+/// Builds the Arc list. Here the sort key uses the list position (`idx`) rather than the id.
 fn parse_weapons(v: &Value) -> Result<Vec<NteWeaponEntry>> {
     let obj = v.as_object().context("nte weapon list was not a JSON object")?;
     let mut out = Vec::with_capacity(obj.len());
@@ -162,6 +172,8 @@ fn parse_weapons(v: &Value) -> Result<Vec<NteWeaponEntry>> {
     Ok(out)
 }
 
+/// Looks up the current NTE data version, then downloads characters and Arcs in parallel.
+/// Characters are required. Arcs are optional.
 pub async fn fetch_index(http: &Client, base: &str) -> Result<NteIndex> {
     let manifest: Value = http
         .get(format!("{base}/manifest.json"))
@@ -197,6 +209,8 @@ pub async fn fetch_index(http: &Client, base: &str) -> Result<NteIndex> {
     Ok(NteIndex { version, chars, weapons })
 }
 
+/// Cleans NTE text. Highlight tags become bold, other tags are dropped. Arc effects also fill in
+/// `{n}` placeholders from their value lists.
 struct Cleaner {
     bold_re: Regex,
     tag_re: Regex,
@@ -219,6 +233,8 @@ impl Cleaner {
         s.trim().to_string()
     }
 
+    /// Replaces `{n}` in an Arc effect with its value. Shows "first → last" when the value
+    /// changes across levels. Placeholders with no matching value are left as they are.
     fn clean_weapon_effect(&self, raw: &str, values: &[Value]) -> String {
         let s = raw.replace("\\n", "\n");
         let s = self.param_re.replace_all(&s, |caps: &regex::Captures| {
@@ -248,6 +264,7 @@ impl Cleaner {
     }
 }
 
+/// Maps the ability type to the label shown in the embed. Unknown types become "Ability".
 fn ability_label(t: &str) -> &'static str {
     match t.to_lowercase().as_str() {
         "melee" => "Normal Attack",
@@ -260,10 +277,13 @@ fn ability_label(t: &str) -> &'static str {
     }
 }
 
+/// Builds the character embed. Passives and the Life Skill are combined into one entry at the
+/// end. Other abilities each get their own entry.
 fn parse_view(base: &str, id: &str, c: &Value, jp_name: Option<String>) -> NteView {
     let cleaner = Cleaner::new();
     let name = st(&c["name"]).to_string();
     let rarity = c["rarity"].as_u64().unwrap_or(4) as u8;
+    // Prefer `element_name`; fall back to the raw `element` field when it's blank.
     let element = st(&c["element_name"])
         .trim()
         .is_empty()
@@ -315,6 +335,7 @@ fn parse_view(base: &str, id: &str, c: &Value, jp_name: Option<String>) -> NteVi
             if phase_parts.is_empty() {
                 continue;
             }
+            // Each ability's phases (its upgrade stages) are joined together as one description.
             let body = phase_parts.join("\n\n");
             if label == "Passive" || label == "Life Skill" {
                 let tag = if label == "Life Skill" { " *(Life Skill)*" } else { "" };
@@ -372,6 +393,8 @@ pub async fn fetch_view(
     Ok(Some(parse_view(base, id, &c, jp_name)))
 }
 
+/// Arc stat line. Shows the value at the highest level listed. A stat counts as flat (a number)
+/// when its id ends in "Base" or it's ATK. Everything else is shown as a percentage.
 fn format_weapon_stats(w: &Value) -> String {
     let Some(arr) = w["stats"].as_array() else {
         return String::new();
@@ -400,6 +423,7 @@ fn format_weapon_stats(w: &Value) -> String {
     }
 }
 
+/// Builds the Arc embed: stats, the effect (with its values filled in), and the lore text.
 fn parse_weapon_view(base: &str, id: &str, w: &Value, jp_name: Option<String>) -> NteWeaponView {
     let cleaner = Cleaner::new();
     let name = st(&w["name"]).to_string();

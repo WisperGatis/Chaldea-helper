@@ -8,12 +8,15 @@ use std::sync::OnceLock;
 
 use crate::search::{normalize, words_of, Searchable};
 
+/// Dolls and weapons, scraped from gfl2.help's listing pages.
 #[derive(Clone, Debug, Default)]
 pub struct Gfl2Index {
     pub dolls: Vec<DollEntry>,
     pub weapons: Vec<WeaponEntry>,
 }
 
+/// One T-Doll in autocomplete. `elite` means 5★ (the rest are 4★). `order` is the list position
+/// (elites first), so the newest appear first on ties.
 #[derive(Clone, Debug)]
 pub struct DollEntry {
     pub name: String,
@@ -35,6 +38,7 @@ impl Searchable for DollEntry {
 }
 
 impl DollEntry {
+    /// Autocomplete label, e.g. "Suomi (5★ Smg) [CN]". The [CN] tag marks CN-only dolls.
     pub fn choice_label(&self) -> String {
         let rarity = if self.elite { "5★" } else { "4★" };
         let cls = title_case_slug(&self.class);
@@ -46,6 +50,7 @@ impl DollEntry {
     }
 }
 
+/// One weapon in autocomplete. The text fields are kept as scraped, cleaned where noted.
 #[derive(Clone, Debug)]
 pub struct WeaponEntry {
     pub name: String,
@@ -72,6 +77,7 @@ impl Searchable for WeaponEntry {
 }
 
 impl WeaponEntry {
+    /// Autocomplete label. Adds the signature doll's name when the weapon has one.
     pub fn choice_label(&self) -> String {
         let rarity = if self.elite { "5★" } else { "4★" };
         let cls = title_case_slug(&self.class);
@@ -83,6 +89,7 @@ impl WeaponEntry {
     }
 }
 
+/// One doll skill. `meta` holds the stability, cooldown, cost and range line.
 pub struct DollSkill {
     pub title: String,
     pub caption: String,
@@ -90,6 +97,7 @@ pub struct DollSkill {
     pub description: String,
 }
 
+/// Everything the doll embed shows.
 pub struct DollView {
     pub name: String,
     pub elite: bool,
@@ -105,6 +113,7 @@ pub struct DollView {
     pub colour: u32,
 }
 
+/// Everything the weapon embed shows.
 pub struct WeaponView {
     pub name: String,
     pub elite: bool,
@@ -121,6 +130,10 @@ pub struct WeaponView {
 }
 
 /// Extract and dereference the `__NUXT_DATA__` payload embedded in a gfl2.help SSR page.
+/// Finds the `__NUXT_DATA__` script tag and parses its JSON array.
+///
+/// Nuxt stores data as a flat array where objects refer to each other by array index. `deref_nuxt`
+/// follows those references and builds a normal JSON tree from it.
 fn extract_nuxt_root(html: &str) -> Result<Value> {
     let start_marker = r#"id="__NUXT_DATA__""#;
     let marker_pos = html
@@ -144,6 +157,9 @@ fn extract_nuxt_root(html: &str) -> Result<Value> {
     Ok(deref_nuxt(&arr, &Value::from(0u64), &mut seen, 0))
 }
 
+/// Recursively replaces index references with the values they point to.
+/// `seen` stops a cycle (an entry that points back to itself) from looping forever, and
+/// `depth` caps how deep we go.
 fn deref_nuxt(arr: &[Value], val: &Value, seen: &mut HashSet<usize>, depth: usize) -> Value {
     if depth > 64 {
         return val.clone();
@@ -159,6 +175,7 @@ fn deref_nuxt(arr: &[Value], val: &Value, seen: &mut HashSet<usize>, depth: usiz
     }
     match val {
         Value::Array(items) => {
+            // Vue wraps reactive values as ["Reactive", payload] and similar. Unwrap them.
             if items.len() == 2 {
                 if let Some(tag) = items[0].as_str() {
                     if matches!(tag, "ShallowReactive" | "Reactive" | "Ref" | "EmptyRef") {
@@ -179,6 +196,8 @@ fn deref_nuxt(arr: &[Value], val: &Value, seen: &mut HashSet<usize>, depth: usiz
     }
 }
 
+/// Downloads the character and weapon pages in parallel and pulls both lists out of the
+/// embedded Nuxt data (under `data/characters-en` and `data/weapons-en`).
 pub async fn fetch_index(http: &Client, base: &str) -> Result<Gfl2Index> {
     let base = base.trim_end_matches('/');
     let (chars_html, weapons_html) = tokio::try_join!(
@@ -288,6 +307,7 @@ pub async fn fetch_index(http: &Client, base: &str) -> Result<Gfl2Index> {
     Ok(Gfl2Index { dolls, weapons })
 }
 
+/// Fetches one doll's page and builds the view. The page is found by the doll's name, URL-encoded.
 pub async fn fetch_doll(http: &Client, base: &str, entry: &DollEntry) -> Result<DollView> {
     let base = base.trim_end_matches('/');
     let encoded = pct_encode(&entry.name);
@@ -414,6 +434,7 @@ pub async fn fetch_doll(http: &Client, base: &str, entry: &DollEntry) -> Result<
     })
 }
 
+/// Weapons already have all their data from the list page, so this just copies it into the view.
 pub fn weapon_view(base: &str, w: &WeaponEntry) -> WeaponView {
     let base = base.trim_end_matches('/');
     let icon = if w.image.is_empty() {
@@ -437,6 +458,8 @@ pub fn weapon_view(base: &str, w: &WeaponEntry) -> WeaponView {
     }
 }
 
+/// Strips gfl2.help's inline markup: `<#HEX:text>` colour spans and `{!buff}` buff names keep
+/// their text, other HTML tags are dropped, and repeated spaces collapse.
 pub fn clean_gfl2_text(raw: &str) -> String {
     static RE_COLOR: OnceLock<Regex> = OnceLock::new();
     static RE_BUFF: OnceLock<Regex> = OnceLock::new();
@@ -454,6 +477,7 @@ pub fn clean_gfl2_text(raw: &str) -> String {
     re_ws.replace_all(s.trim(), " ").to_string()
 }
 
+/// "assault-rifle" -> "Assault Rifle". Splits on '-' and '_'.
 fn title_case_slug(s: &str) -> String {
     s.split(['-', '_'])
         .filter(|p| !p.is_empty())
@@ -468,6 +492,7 @@ fn title_case_slug(s: &str) -> String {
         .join(" ")
 }
 
+/// Accent colour from the doll's attributes. The first recognised one wins; the default is amber.
 fn element_colour(attrs: &[String]) -> u32 {
     for a in attrs {
         match a.as_str() {
@@ -482,6 +507,7 @@ fn element_colour(attrs: &[String]) -> u32 {
     0xD99B26
 }
 
+/// Percent-encodes a name for use in a URL path. Safe characters pass through unchanged.
 fn pct_encode(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {

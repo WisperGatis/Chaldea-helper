@@ -6,24 +6,33 @@ use tracing::{error, info};
 
 const DAY: u64 = 86_400;
 
+/// Current unix time in seconds. Returns 0 if the clock is somehow before 1970.
 fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
 /// First unix time strictly after `after` that falls on `secs_of_day` UTC.
+/// Works because unix time counts whole days from midnight UTC: `after - after % DAY`
+/// is the start of today, and adding the time-of-day gives today's occurrence.
 fn next_after(after: u64, secs_of_day: u64) -> u64 {
     let t = after - after % DAY + secs_of_day;
+    // If today's occurrence is not after `after` yet, use tomorrow's.
     if t > after { t } else { t + DAY }
 }
 
+/// Which kind of ping this is: the reset itself, or the heads-up before it.
 #[derive(Clone, Copy)]
 enum Kind { Reset, Warn }
 
+/// Main reminder loop. Each pass finds the soonest event (a reset or a warning) across all
+/// configured games, sleeps until it, posts it, then searches again from that moment on.
 pub async fn run(cfg: Arc<Config>, dest: Arc<Dest>) {
     if cfg.reset_games.is_empty() {
         return;
     }
     info!("daily reset reminders on for: {}", cfg.reset_games.iter().map(|g| g.name).collect::<Vec<_>>().join(", "));
+    // `after` is the moment we search from. It moves forward to each event we fire,
+    // so the same event can never be picked twice.
     let mut after = now();
     loop {
         // Earliest upcoming event across all games.
@@ -36,16 +45,20 @@ pub async fn run(cfg: Arc<Config>, dest: Arc<Dest>) {
                 // If the warning time already passed for this reset, it'll fire for the next one.
                 cands.push(if warn_at > after { (warn_at, Kind::Warn) } else { (next_after(after, g.secs) + DAY - cfg.reset_warn_minutes * 60, Kind::Warn) });
             }
+            // Keep whichever candidate happens first.
             for (t, k) in cands {
                 if best.map_or(true, |(bt, _, _)| t < bt) {
                     best = Some((t, k, g));
                 }
             }
         }
+        // `best` is only None if there are no games, which we already ruled out above.
         let Some((at, kind, game)) = best else { return };
+        // Sleep until the event. saturating_sub stops a negative wait if we're already late.
         tokio::time::sleep(Duration::from_secs(at.saturating_sub(now()))).await;
         after = at;
 
+        // The "next reset" shown in the message is always the next reset after this moment.
         let next_reset = next_after(at, game.secs);
         let embed = match kind {
             Kind::Reset => CreateEmbed::new()

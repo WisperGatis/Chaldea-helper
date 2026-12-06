@@ -6,6 +6,7 @@ use reqwest::Client;
 use serde_json::Value;
 use tracing::warn;
 
+/// Resonators and weapons, with the data `version` they came from.
 #[derive(Default)]
 pub struct WuwaIndex {
     pub version: String,
@@ -13,6 +14,7 @@ pub struct WuwaIndex {
     pub weapons: Vec<WeaponEntry>,
 }
 
+/// One resonator in autocomplete. `order` is the numeric id, so newer resonators rank first in ties.
 pub struct WuwaEntry {
     pub id: String,
     pub name: String,
@@ -33,6 +35,7 @@ impl Searchable for WuwaEntry {
     fn order(&self) -> u64 { self.order }
 }
 
+/// One weapon in autocomplete. Cosmetic Projections are excluded when the list is built.
 pub struct WeaponEntry {
     pub id: String,
     pub name: String,
@@ -52,6 +55,7 @@ impl Searchable for WeaponEntry {
     fn order(&self) -> u64 { self.order }
 }
 
+/// Everything the weapon embed shows.
 pub struct WeaponView {
     pub name: String,
     pub jp_name: Option<String>,
@@ -65,6 +69,7 @@ pub struct WeaponView {
     pub icon: Option<String>,
 }
 
+/// One skill row in the resonator embed.
 pub struct Skill {
     pub label: String,
     pub name: String,
@@ -72,6 +77,7 @@ pub struct Skill {
     pub icon: Option<String>,
 }
 
+/// Everything the resonator embed shows.
 pub struct WuwaView {
     pub name: String,
     pub jp_name: Option<String>,
@@ -90,6 +96,7 @@ fn st(v: &Value) -> &str {
     v.as_str().unwrap_or("")
 }
 
+/// Weapon type code to name (1 to 5). Anything else becomes "Weapon".
 fn weapon_label(id: u64) -> &'static str {
     match id {
         1 => "Broadblade",
@@ -101,6 +108,7 @@ fn weapon_label(id: u64) -> &'static str {
     }
 }
 
+/// Element code to name (1 to 6). Anything else becomes "Unknown".
 fn element_label(id: u64) -> &'static str {
     match id {
         1 => "Glacio",
@@ -113,6 +121,8 @@ fn element_label(id: u64) -> &'static str {
     }
 }
 
+/// Converts an Unreal asset path (`/Game/Aki/UI/...`) into the URL of the matching webp on our
+/// asset host. Anything after the first `.` (the object name) is dropped.
 fn asset_url(base: &str, unreal_path: &str) -> Option<String> {
     let rel = unreal_path
         .strip_prefix("/Game/Aki/UI/")
@@ -125,6 +135,8 @@ fn asset_url(base: &str, unreal_path: &str) -> Option<String> {
     }
 }
 
+/// The two Rovers are told apart by their icon: `_4_UI` is the male model, `_5_UI` is female.
+/// The second value is extra search text (Chinese/Japanese names).
 fn display_name(raw_name: &str, icon: &str) -> (String, &'static str) {
     if raw_name.starts_with("Rover") {
         if icon.contains("_4_UI") {
@@ -139,6 +151,7 @@ fn display_name(raw_name: &str, icon: &str) -> (String, &'static str) {
     }
 }
 
+/// Builds the resonator list from the nanoka object (keyed by id).
 fn parse_chars(v: &Value) -> Result<Vec<WuwaEntry>> {
     let obj = v.as_object().context("wuwa character list was not a JSON object")?;
     let mut out = Vec::with_capacity(obj.len());
@@ -178,7 +191,7 @@ fn parse_weapons(v: &Value) -> Result<Vec<WeaponEntry>> {
     let obj = v.as_object().context("wuwa weapon list was not a JSON object")?;
     let mut out = Vec::with_capacity(obj.len());
     for (id, w) in obj {
-        // Skip cosmetic weapon Projections (8xxxxxxx).
+        // Skip cosmetic weapon Projections (8xxxxxxx). Those are skins, not real weapons.
         if id.starts_with('8') {
             continue;
         }
@@ -208,6 +221,8 @@ fn parse_weapons(v: &Value) -> Result<Vec<WeaponEntry>> {
     Ok(out)
 }
 
+/// Looks up the current WuWa data version, then downloads resonators and weapons in parallel.
+/// Resonators are required. Weapons are optional.
 pub async fn fetch_index(http: &Client, base: &str) -> Result<WuwaIndex> {
     let manifest: Value = http
         .get(format!("{base}/manifest.json"))
@@ -243,6 +258,8 @@ pub async fn fetch_index(http: &Client, base: &str) -> Result<WuwaIndex> {
     Ok(WuwaIndex { version, chars, weapons })
 }
 
+/// Turns WuWa skill text into Discord text. `{0}`, `{1}`... are filled from the skill's parameter
+/// list. Title spans become bold. Input tags like `{Cus:Ipt,...}` are reduced to the PC key name.
 struct Formatter {
     title_re: Regex,
     cus_ipt_re: Regex,
@@ -278,6 +295,8 @@ impl Formatter {
     }
 }
 
+/// Builds the resonator embed. Skills are listed in a fixed order, and inherent skills are
+/// combined into one entry at the end.
 fn parse_view(base: &str, id: &str, c: &Value, jp_name: Option<String>) -> WuwaView {
     let fmt = Formatter::new();
     let icon_path = st(&c["icon"]);
@@ -285,6 +304,7 @@ fn parse_view(base: &str, id: &str, c: &Value, jp_name: Option<String>) -> WuwaV
     let rarity = c["rarity"].as_u64().unwrap_or(4) as u8;
     let element = element_label(c["element"].as_u64().unwrap_or(0));
     let weapon = weapon_label(c["weapon"].as_u64().unwrap_or(0));
+    // Some resonators have placeholder titles from a broken data import. Those are hidden.
     let raw_title = st(&c["nick_name"]);
     let title = if raw_title.contains("Customer Service") || raw_title.contains("error occurred") {
         String::new()
@@ -312,6 +332,7 @@ fn parse_view(base: &str, id: &str, c: &Value, jp_name: Option<String>) -> WuwaV
         .unwrap_or_default();
     nodes.sort_by_key(|(k, _)| *k);
 
+    // Pulls (name, description, icon) from one skill, filling in its parameters.
     let extract = |sk: &Value| -> (String, String, Option<String>) {
         let sname = st(&sk["name"]).to_string();
         let params: Vec<String> = sk["param"]
@@ -323,6 +344,7 @@ fn parse_view(base: &str, id: &str, c: &Value, jp_name: Option<String>) -> WuwaV
         (sname, sdesc, sicon)
     };
 
+    // Main skills in the in-game order. Each type is searched through all nodes.
     let mut skills = Vec::new();
     const ORDER: [&str; 6] = [
         "Normal Attack",
@@ -408,6 +430,8 @@ pub async fn fetch_view(
     Ok(Some(parse_view(base, id, &c, jp_name)))
 }
 
+/// Weapon stat line at the highest level listed. Ratios (0–1) and percent values (0–100) are
+/// shown as percentages. Anything else is shown as a whole number.
 fn format_weapon_stats(stats: &Value) -> String {
     let Some(asc_map) = stats.as_object() else { return String::new() };
     let Some(max_asc) = asc_map
@@ -448,6 +472,8 @@ fn format_weapon_stats(stats: &Value) -> String {
     }
 }
 
+/// Builds the weapon embed. Each parameter is either one value or a rank list. A rank list shows
+/// "first → last" when the values differ.
 fn parse_weapon_view(base: &str, id: &str, w: &Value, jp_name: Option<String>) -> WeaponView {
     let fmt = Formatter::new();
     let params: Vec<String> = w["param"]

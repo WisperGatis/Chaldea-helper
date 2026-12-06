@@ -6,6 +6,7 @@ use reqwest::Client;
 use serde_json::Value;
 use tracing::warn;
 
+/// Characters and weapons, plus the data `version` they came from (used in the detail URLs).
 #[derive(Default)]
 pub struct GenshinIndex {
     pub version: String,
@@ -13,6 +14,7 @@ pub struct GenshinIndex {
     pub weapons: Vec<GenshinWeaponEntry>,
 }
 
+/// One character in autocomplete. `order` is the release date, so newer characters rank first.
 pub struct GenshinEntry {
     pub id: String,
     pub name: String,
@@ -33,6 +35,7 @@ impl Searchable for GenshinEntry {
     fn order(&self) -> u64 { self.order }
 }
 
+/// One weapon in autocomplete. Skins are excluded when the list is built.
 pub struct GenshinWeaponEntry {
     pub id: String,
     pub name: String,
@@ -52,6 +55,7 @@ impl Searchable for GenshinWeaponEntry {
     fn order(&self) -> u64 { self.order }
 }
 
+/// Everything the weapon embed shows.
 pub struct GenshinWeaponView {
     pub name: String,
     pub jp_name: Option<String>,
@@ -65,6 +69,7 @@ pub struct GenshinWeaponView {
     pub icon: Option<String>,
 }
 
+/// One character skill, talent group, or passive group, ready for the embed.
 pub struct Skill {
     pub label: String,
     pub name: String,
@@ -73,6 +78,7 @@ pub struct Skill {
     pub meta: String,
 }
 
+/// Everything the character embed shows.
 pub struct GenshinView {
     pub name: String,
     pub jp_name: Option<String>,
@@ -92,6 +98,7 @@ fn st(v: &Value) -> &str {
     v.as_str().unwrap_or("")
 }
 
+/// Star rating from the rank code. Five-star codes are ORANGE; everything else we list is 4★.
 fn rarity_num(s: &str) -> u8 {
     match s {
         "QUALITY_ORANGE" | "QUALITY_ORANGE_SP" => 5,
@@ -100,6 +107,7 @@ fn rarity_num(s: &str) -> u8 {
     }
 }
 
+/// Maps the game's weapon-type code to the name players use.
 fn weapon_label(s: &str) -> &'static str {
     match s {
         "WEAPON_SWORD_ONE_HAND" => "Sword",
@@ -112,6 +120,7 @@ fn weapon_label(s: &str) -> &'static str {
     }
 }
 
+/// Takes the date part of a release string ("2021-03-02...") and turns it into 20210302.
 fn date_order(s: &str) -> u64 {
     s.get(..10)
         .unwrap_or(s)
@@ -122,6 +131,8 @@ fn date_order(s: &str) -> u64 {
         .unwrap_or(0)
 }
 
+/// The Traveler has one id per element, and Aether and Lumine are the two twins. This gives
+/// each Traveler a name that says which one it is, plus the twin's name for search.
 fn display_name(id: &str, raw_name: &str, element: &str) -> (String, &'static str) {
     if raw_name == "Traveler" || id.starts_with("10000005") || id.starts_with("10000007") {
         let (twin, extra) = if id.starts_with("10000005") {
@@ -143,6 +154,7 @@ fn display_name(id: &str, raw_name: &str, element: &str) -> (String, &'static st
     }
 }
 
+/// Builds the character list from the nanoka object (keyed by id).
 fn parse_chars(v: &Value) -> Result<Vec<GenshinEntry>> {
     let obj = v.as_object().context("genshin character list was not a JSON object")?;
     let mut out = Vec::with_capacity(obj.len());
@@ -151,6 +163,7 @@ fn parse_chars(v: &Value) -> Result<Vec<GenshinEntry>> {
         if raw_en.is_empty() {
             continue;
         }
+        // A "Traveler" with no element is a placeholder entry, so skip it.
         let element = st(&c["element"]).to_string();
         if element == "None" && raw_en == "Traveler" {
             continue;
@@ -179,6 +192,7 @@ fn parse_chars(v: &Value) -> Result<Vec<GenshinEntry>> {
     Ok(out)
 }
 
+/// Builds the weapon list. Skins are dropped. The sort key is rarity, then the weapon id.
 fn parse_weapons(v: &Value) -> Result<Vec<GenshinWeaponEntry>> {
     let obj = v.as_object().context("genshin weapon list was not a JSON object")?;
     let mut out = Vec::with_capacity(obj.len());
@@ -212,6 +226,8 @@ fn parse_weapons(v: &Value) -> Result<Vec<GenshinWeaponEntry>> {
     Ok(out)
 }
 
+/// Looks up the current Genshin data version in nanoka's manifest, then downloads the
+/// character and weapon lists for that version. Characters are required, weapons are optional.
 pub async fn fetch_index(http: &Client, base: &str) -> Result<GenshinIndex> {
     let manifest: Value = http
         .get(format!("{base}/manifest.json"))
@@ -247,6 +263,8 @@ pub async fn fetch_index(http: &Client, base: &str) -> Result<GenshinIndex> {
     Ok(GenshinIndex { version, chars, weapons })
 }
 
+/// Strips Genshin's text markup. `{LINK#...}` markers are removed, gold-coloured spans
+/// become bold, and any other tags are dropped.
 struct Cleaner {
     gold_re: Regex,
     link_re: Regex,
@@ -271,6 +289,8 @@ impl Cleaner {
     }
 }
 
+/// The "promote" block holds the skill's numbers at each upgrade level. Level 9 is the max,
+/// so we use it if present, and otherwise the highest level there is.
 fn promote_entry(skill: &Value) -> Option<&Value> {
     let promote = skill["promote"].as_object()?;
     promote.get("9").or_else(|| {
@@ -282,6 +302,8 @@ fn promote_entry(skill: &Value) -> Option<&Value> {
     })
 }
 
+/// Builds the small meta line under a skill (cooldown, energy cost, duration), using the
+/// max-level numbers. At most three notes are shown.
 fn format_promote_meta(skill: &Value) -> String {
     let Some(p) = promote_entry(skill) else { return String::new() };
     let descs = p["desc"].as_array().map(|a| a.as_slice()).unwrap_or(&[]);
@@ -316,6 +338,7 @@ fn format_promote_meta(skill: &Value) -> String {
     notes.join(" · ")
 }
 
+/// Turns one character's detail JSON into the embed view: portrait and icon URLs, skills, and passives.
 fn parse_view(base: &str, id: &str, c: &Value, jp_name: Option<String>) -> GenshinView {
     let cleaner = Cleaner::new();
     let element = st(&c["element"]).to_string();
@@ -327,6 +350,8 @@ fn parse_view(base: &str, id: &str, c: &Value, jp_name: Option<String>) -> Gensh
     let affiliation = st(&info["native"]).to_string();
     let constellation = st(&info["constellation"]).to_string();
 
+    // The portrait file name is derived from the icon name ("UI_AvatarIcon_X" -> "UI_Gacha_AvatarImg_X").
+    // The Travelers have no portrait file under that name, so we skip them.
     let icon_name = st(&c["icon"]);
     let thumb = if icon_name.is_empty() {
         None
@@ -349,6 +374,7 @@ fn parse_view(base: &str, id: &str, c: &Value, jp_name: Option<String>) -> Gensh
             if sname.is_empty() || sdesc.is_empty() {
                 continue;
             }
+            // Skills are in a fixed order: normal attack, elemental skill, burst, then extras.
             let label = match i {
                 0 => "Normal Attack",
                 1 => "Elemental Skill",
@@ -438,6 +464,8 @@ pub async fn fetch_view(
     Ok(Some(parse_view(base, id, &c, jp_name)))
 }
 
+/// Maps a substat key (e.g. "fight_prop_critical") to its label. The bool says whether
+/// the value is a percentage.
 fn stat_prop_label(key: &str) -> (&'static str, bool) {
     match key {
         "fight_prop_critical" => ("CRIT Rate", true),
@@ -452,6 +480,8 @@ fn stat_prop_label(key: &str) -> (&'static str, bool) {
     }
 }
 
+/// Weapon stat line at max level: base ATK (with ascension bonus) plus one substat.
+/// `stats_modifier` has a multiplier per level, so we multiply the base by the max-level value.
 fn format_weapon_stats(w: &Value) -> String {
     let Some(sm) = w["stats_modifier"].as_object() else {
         return String::new();
@@ -492,6 +522,7 @@ fn format_weapon_stats(w: &Value) -> String {
         .unwrap_or(0.0);
     let atk = (atk_base * atk_mult + asc_bonus).round() as i64;
 
+    // The first non-ATK entry is the substat. Show it at max level, the same way as ATK.
     let lv_key = max_lv.to_string();
     let sub_part = sm.iter().find(|(k, _)| k.as_str() != "atk").and_then(|(k, v)| {
         let base = v["base"].as_f64()?;
@@ -521,6 +552,8 @@ fn format_weapon_stats(w: &Value) -> String {
     }
 }
 
+/// Turns one weapon's detail JSON into the embed view. Shows R1 by default, and R1 and R5
+/// together when they differ.
 fn parse_weapon_view(base: &str, id: &str, w: &Value, jp_name: Option<String>) -> GenshinWeaponView {
     let cleaner = Cleaner::new();
     let name = st(&w["name"]).to_string();

@@ -5,12 +5,14 @@ use reqwest::Client;
 use serde_json::Value;
 use tracing::warn;
 
+/// Everything Azur Lane needs in memory: the searchable ship and equipment lists.
 #[derive(Default)]
 pub struct AzurLaneIndex {
     pub ships: Vec<ShipEntry>,
     pub equips: Vec<EquipEntry>,
 }
 
+/// One shipgirl in autocomplete. `view` holds the pre-formatted embed text, built at load time.
 pub struct ShipEntry {
     pub id: String,
     pub name: String,
@@ -31,12 +33,14 @@ impl Searchable for ShipEntry {
     fn order(&self) -> u64 { self.order }
 }
 
+/// One ship skill with its English description and icon.
 pub struct ShipSkill {
     pub name: String,
     pub desc: String,
     pub icon: Option<String>,
 }
 
+/// Everything the /azurlane ship embed shows, already formatted as text.
 pub struct ShipView {
     pub name: String,
     pub jp_name: Option<String>,
@@ -52,6 +56,7 @@ pub struct ShipView {
     pub skills: Vec<ShipSkill>,
 }
 
+/// One piece of equipment in autocomplete. Same idea as ShipEntry.
 pub struct EquipEntry {
     pub id: String,
     pub name: String,
@@ -71,6 +76,7 @@ impl Searchable for EquipEntry {
     fn order(&self) -> u64 { self.order }
 }
 
+/// Everything the equipment embed shows, already formatted as text.
 pub struct EquipView {
     pub name: String,
     pub jp_name: Option<String>,
@@ -84,15 +90,19 @@ pub struct EquipView {
     pub icon: Option<String>,
 }
 
+/// Reads a JSON string as &str, or "" if it isn't one.
 fn st(v: &Value) -> &str {
     v.as_str().unwrap_or("")
 }
 
+/// A trimmed, non-empty string, or None. Used for optional fields.
 fn non_empty(v: &Value) -> Option<String> {
     let s = v.as_str()?.trim();
     if s.is_empty() { None } else { Some(s.to_string()) }
 }
 
+/// Turns an Azur Lane rarity name into a number so rarer things sort first.
+/// Unknown names get the lowest rank.
 fn rarity_rank(r: &str) -> u64 {
     match r {
         "Ultra Rare" | "Decisive" => 6,
@@ -104,6 +114,8 @@ fn rarity_rank(r: &str) -> u64 {
     }
 }
 
+/// Strips accents from Latin letters ("Ägir" -> "Agir") so people can search without typing them.
+/// Only the characters listed here are changed; everything else passes through untouched.
 fn fold_latin(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
@@ -126,6 +138,8 @@ fn fold_latin(s: &str) -> String {
     out
 }
 
+/// Builds the stat line for a ship, using the highest level the data has (125, then 120, 100).
+/// Zero or empty stats are left out.
 fn format_ship_stats(stats: &Value) -> String {
     let (lv_label, st_obj) = if stats["level125"].is_object() {
         ("Lv.125", &stats["level125"])
@@ -137,6 +151,7 @@ fn format_ship_stats(stats: &Value) -> String {
         return String::new();
     };
     let mut parts = Vec::new();
+    // Adds "**label value**" only when the stat exists and isn't zero.
     let push_if = |parts: &mut Vec<String>, label: &str, key: &str| {
         let v = st(&st_obj[key]).trim();
         if !v.is_empty() && v != "0" {
@@ -158,6 +173,8 @@ fn format_ship_stats(stats: &Value) -> String {
     }
 }
 
+/// Equipment slot line, e.g. "DD Gun (100%) · Torpedo (100%)". Each slot is its type plus
+/// max efficiency when known.
 fn format_slots(slots: &Value) -> String {
     let Some(arr) = slots.as_array() else {
         return String::new();
@@ -178,12 +195,16 @@ fn format_slots(slots: &Value) -> String {
     parts.join(" · ")
 }
 
+/// Turns the ships.json array into searchable entries with ready-to-show views.
+/// Ships without an id or any usable name are skipped.
 fn parse_ships(v: &Value) -> Result<Vec<ShipEntry>> {
     let arr = v.as_array().context("azurlane ships.json was not a JSON array")?;
     let mut out = Vec::with_capacity(arr.len());
 
+    // `idx` is the position in the file. Used as a tie-breaker in sorting.
     for (idx, s) in arr.iter().enumerate() {
         let id = st(&s["id"]).to_string();
+        // Prefer the English name; fall back to the internal code name.
         let name = non_empty(&s["names"]["en"])
             .or_else(|| non_empty(&s["names"]["code"]))
             .unwrap_or_default();
@@ -198,9 +219,11 @@ fn parse_ships(v: &Value) -> Result<Vec<ShipEntry>> {
         let hull_type = st(&s["hullType"]).to_string();
         let faction = st(&s["nationality"]).to_string();
         let ship_class = st(&s["class"]).to_string();
+        // Wiki link: use the data's URL, or build one from the name (spaces become underscores).
         let url = non_empty(&s["wikiUrl"])
             .unwrap_or_else(|| format!("https://azurlane.koumakan.jp/wiki/{}", name.replace(' ', "_")));
         let thumb = non_empty(&s["thumbnail"]);
+        // The first skin's image is used as the big portrait.
         let portrait = s["skins"]
             .as_array()
             .and_then(|a| a.first())
@@ -227,9 +250,11 @@ fn parse_ships(v: &Value) -> Result<Vec<ShipEntry>> {
             }
         }
 
+        // Sort key: rarity first (rarity_rank * 10000), then file position within a rarity.
         let folded = fold_latin(&name);
         let order = rarity_rank(&rarity) * 10_000 + (idx as u64);
         let jp_str = jp_name.as_deref().unwrap_or("");
+        // Everything a user might type (accent-free name, codes, Japanese/Chinese/Korean names, class).
         let text = format!("{name} {folded} {code} {jp_str} {cn} {kr} {rarity} {hull_type} {faction} {ship_class}");
         let view = ShipView {
             name: name.clone(),
@@ -261,6 +286,8 @@ fn parse_ships(v: &Value) -> Result<Vec<ShipEntry>> {
     Ok(out)
 }
 
+/// Equipment stat line. Each entry in `KEYS` is (JSON field, label shown to the user).
+/// Uses each stat's pre-formatted text, and skips empty or zero values.
 fn format_equip_stats(stats: &Value) -> String {
     let Some(obj) = stats.as_object() else {
         return String::new();
@@ -292,6 +319,7 @@ fn format_equip_stats(stats: &Value) -> String {
     parts.join(" · ")
 }
 
+/// Same job as `parse_ships`, for the equipment list.
 fn parse_equips(v: &Value) -> Result<Vec<EquipEntry>> {
     let arr = v.as_array().context("azurlane equipments.json was not a JSON array")?;
     let mut out = Vec::with_capacity(arr.len());
@@ -355,6 +383,8 @@ fn parse_equips(v: &Value) -> Result<Vec<EquipEntry>> {
     Ok(out)
 }
 
+/// Downloads ships.json and equipments.json in parallel. Ships are required, so their failure
+/// is an error. Equipment is optional: if it fails we log it and keep the ships.
 pub async fn fetch_index(http: &Client, base: &str) -> Result<AzurLaneIndex> {
     let ships_fut = async {
         http.get(format!("{base}/ships.json"))

@@ -2,14 +2,18 @@
 //! Free and offline: used for JP-only servants whose `detail` is still Japanese.
 use serde_json::Value;
 
+/// Atlas stores percentages as permille (1000 = 100%). This divides by 10 and adds "%".
 fn pct(permille: f64) -> String {
     num(permille / 10.0) + "%"
 }
 
+/// Prints whole numbers without a decimal ("3"), otherwise one decimal place ("2.5").
 fn num(v: f64) -> String {
     if (v - v.round()).abs() < 1e-9 { format!("{}", v.round() as i64) } else { format!("{v:.1}") }
 }
 
+/// Turns a camelCase or PascalCase identifier into words: "gainHpPer" -> "Gain hp per".
+/// Used as a fallback when we don't have a hand-written label for a function type.
 fn humanize(s: &str) -> String {
     let mut out = String::new();
     for (i, c) in s.chars().enumerate() {
@@ -19,6 +23,7 @@ fn humanize(s: &str) -> String {
     out
 }
 
+/// Maps Atlas target codes ("ptOne", "enemyAll", ...) to readable phrases.
 fn target(t: &str) -> String {
     match t {
         "self" => "Self".into(),
@@ -37,6 +42,7 @@ fn target(t: &str) -> String {
 
 /// Value at the first and last level, formatted by `f`; "a → b" when they differ.
 fn range(f: &Value, key: &str, fmt: impl Fn(f64) -> String) -> Option<String> {
+    // `svals` holds one entry per skill level; we only look at the first and last.
     let sv = f["svals"].as_array()?;
     let a = sv.first()?[key].as_f64()?;
     let b = sv.last()?[key].as_f64().unwrap_or(a);
@@ -52,15 +58,21 @@ pub fn describe(functions: &Value, oc: bool) -> String {
             continue;
         }
         let who = target(f["funcTargetType"].as_str().unwrap_or(""));
+        // `first` is level-1 parameters: chance (Rate, permille), turns, counts, and so on.
         let first = f["svals"].get(0).cloned().unwrap_or(Value::Null);
+        // Rate is in permille and 1000 means "always", so only show a chance below that.
         let chance = first["Rate"].as_i64().filter(|r| (1..1000).contains(r)).map(|r| format!("{}% chance: ", r / 10)).unwrap_or_default();
 
+        // Each function type gets its own sentence. "addState" is a buff/debuff, so it lists
+        // every buff it applies, plus its duration.
         let body = if ft.starts_with("addState") {
             let mut parts = Vec::new();
             for b in f["buffs"].as_array().map(|a| a.as_slice()).unwrap_or(&[]) {
                 let name = b["name"].as_str().unwrap_or("?");
                 let ty = b["type"].as_str().unwrap_or("");
+                // "flat" buffs are absolute amounts (e.g. +1000 damage, guts HP), not percentages.
                 let flat = ["upDamageplus", "downDamageplus", "regainHp", "reduceHp", "guts"].contains(&ty);
+                // Only buffs that carry a number get one printed after their name.
                 let valued = ty.starts_with("up") || ty.starts_with("down") || ty.starts_with("regain") || flat;
                 let val = if valued && first["Value"].as_f64().map_or(false, |v| v != 0.0) {
                     range(f, "Value", |v| if flat { num(v) } else { pct(v) }).map(|v| format!(" {v}"))
@@ -76,6 +88,7 @@ pub fn describe(functions: &Value, oc: bool) -> String {
             let dur = if dur.is_empty() { String::new() } else { format!(" ({})", dur.join(", ")) };
             format!("{}{dur}", parts.join(" + "))
         } else if ft.starts_with("damageNp") || ft == "damage" {
+            // "Pierce" in the type name means the hit ignores defense.
             let pierce = if ft.contains("Pierce") { ", ignores DEF" } else { "" };
             match range(f, "Value", pct) {
                 Some(v) if ft.starts_with("damageNp") => format!("Deal damage ({v} NP damage{pierce})"),
@@ -100,9 +113,11 @@ pub fn describe(functions: &Value, oc: bool) -> String {
             }
         };
         let body = body.trim().to_string();
+        // One bullet per function, prefixed with who it targets.
         lines.push(format!("• **{who}:** {chance}{body}"));
     }
     let mut text = lines.join("\n");
+    // Overcharge note is added once at the bottom, not per line.
     if oc {
         text.push_str("\n*Some effects get stronger with Overcharge.*");
     }

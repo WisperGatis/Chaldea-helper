@@ -5,12 +5,14 @@ use regex::Regex;
 use reqwest::Client;
 use serde_json::Value;
 
+/// Arcanists (characters) and Psychubes (gear), both listed by wiki page title.
 #[derive(Default)]
 pub struct R1999Index {
     pub arcanists: Vec<R1999Entry>,
     pub psychubes: Vec<R1999Entry>,
 }
 
+/// One wiki page title in autocomplete. The page is fetched only when it's picked.
 pub struct R1999Entry {
     pub title: String,
     order: u64,
@@ -26,11 +28,13 @@ impl Searchable for R1999Entry {
     fn order(&self) -> u64 { self.order }
 }
 
+/// One headed block in the Arcanist embed (an insight, a skill or the ultimate).
 pub struct R1999Skill {
     pub title: String,
     pub desc: String,
 }
 
+/// Everything the Arcanist embed shows.
 pub struct ArcanistView {
     pub title: String,
     pub url: String,
@@ -44,6 +48,8 @@ pub struct ArcanistView {
     pub sections: Vec<R1999Skill>,
 }
 
+/// Everything the Psychube embed shows. `amp_1`/`amp_5` are the amplification text at
+/// levels 1 and 5.
 pub struct PsychubeView {
     pub title: String,
     pub url: String,
@@ -57,6 +63,8 @@ pub struct PsychubeView {
     pub image: Option<String>,
 }
 
+/// Lists every article in a category, following the paging token. Sub-pages, "List of" pages,
+/// and the two category index pages themselves are skipped.
 async fn fetch_category(http: &Client, api: &str, category: &str) -> Result<Vec<R1999Entry>> {
     let mut out = Vec::new();
     let mut cmcontinue: Option<String> = None;
@@ -98,6 +106,7 @@ async fn fetch_category(http: &Client, api: &str, category: &str) -> Result<Vec<
     Ok(out)
 }
 
+/// Loads arcanists and psychubes together. Arcanists are required. Psychubes are optional.
 pub async fn fetch_index(http: &Client, api: &str) -> Result<R1999Index> {
     let (arcs, psys) = tokio::join!(
         fetch_category(http, api, "Category:Arcanists"),
@@ -109,6 +118,8 @@ pub async fn fetch_index(http: &Client, api: &str) -> Result<R1999Index> {
     })
 }
 
+/// Converts R1999 wiki markup to Discord text. Coloured `<span>` values and highlight templates
+/// become bold. Nested colour templates are unwrapped over a few passes.
 fn clean_wikitext(raw: &str) -> String {
     let comment_re = Regex::new(r"(?s)<!--.*?-->").unwrap();
     let br_re = Regex::new(r"(?i)<br\s*/?>").unwrap();
@@ -159,6 +170,8 @@ fn clean_wikitext(raw: &str) -> String {
         .join("\n")
 }
 
+/// Returns the first `{{name ...}}` template with its braces balanced, or the rest of the page
+/// if they never close.
 fn find_template(wikitext: &str, name: &str) -> Option<String> {
     let marker = format!("{{{{{name}");
     let start = wikitext.find(&marker)?;
@@ -184,6 +197,8 @@ fn find_template(wikitext: &str, name: &str) -> Option<String> {
     Some(wikitext[start..].to_string())
 }
 
+/// Reads a top-level `|key=value` field from a template. Only fields at depth 1 count, so a
+/// `|key=` inside a nested template is ignored. The match ignores case.
 fn extract_tpl_field(block: &str, key: &str) -> String {
     let bytes = block.as_bytes();
     let key_b = key.as_bytes();
@@ -242,6 +257,7 @@ fn extract_tpl_field(block: &str, key: &str) -> String {
     String::new()
 }
 
+/// Reads a single-line `| key = value` parameter. Used for the Psychube infobox.
 fn extract_param(wikitext: &str, key: &str) -> String {
     let re = Regex::new(&format!(r"(?im)^\s*\|\s*{}\s*=\s*(.+)$", regex::escape(key))).unwrap();
     re.captures(wikitext)
@@ -261,6 +277,8 @@ fn wiki_url(title: &str) -> String {
     format!("https://reverse1999.fandom.com/wiki/{encoded}")
 }
 
+/// Fetches an Arcanist's page. Builds the info fields and the insight, skill and ultimate
+/// sections. Returns None if the page has no wikitext.
 pub async fn fetch_arcanist(http: &Client, api: &str, title: &str) -> Result<Option<ArcanistView>> {
     let v: Value = http
         .get(api)
@@ -299,7 +317,7 @@ pub async fn fetch_arcanist(http: &Client, api: &str, title: &str) -> Result<Opt
 
     let mut sections = Vec::new();
 
-    // 1. Insights (Inheritance) from {{Insight3}} / {{Insight2}} / {{Insight}}.
+    // 1. Insights (Inheritance) from {{Insight3}} / {{Insight2}} / {{Insight}}, whichever exists.
     if let Some(ins_tpl) = find_template(wikitext, "Insight3")
         .or_else(|| find_template(wikitext, "Insight2"))
         .or_else(|| find_template(wikitext, "Insight"))
@@ -398,6 +416,8 @@ pub async fn fetch_arcanist(http: &Client, api: &str, title: &str) -> Result<Opt
     }))
 }
 
+/// Fetches a Psychube's page and reads its max-level stats and amplification text.
+/// Returns None if the page has no wikitext.
 pub async fn fetch_psychube(http: &Client, api: &str, title: &str) -> Result<Option<PsychubeView>> {
     let v: Value = http
         .get(api)

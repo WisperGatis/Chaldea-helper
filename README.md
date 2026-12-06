@@ -11,6 +11,12 @@ It watches these every *X* hours:
 
 When a version changes, the bot posts an embed in your channel (optionally pinging a role). The first run only records a baseline, so there is no spam on startup. Last-seen versions are kept in `state.json`, so restarts are safe.
 
+## FGO JP event tracking
+
+The bot posts new FGO JP main events and a reminder when one is within 24h of ending. Event data comes from Atlas Academy's master-data export (`nice_event.json`). It is downloaded only when Atlas reports a new JP version, which usually means the game was just patched, and at least once a day. This avoids waiting for a wiki to catch up. Event data is cached in `fgo_events.json`, next to `state.json`. On the first run the bot records current events silently. Event names are the Japanese originals, and times are shown in each reader's timezone.
+
+Set `FGO_EVENTS=false` to turn it off. It does not need `ATLAS_CHECK`, but it works best with it.
+
 ## Daily reset reminders
 
 At each game's daily reset the bot posts "🌅 daily reset!" with a short checklist, so you never miss a day of rewards. Optionally it also warns *before* reset (`RESET_WARN_MINUTES=60`). Times use Discord timestamps, so everyone sees them in their own timezone.
@@ -48,6 +54,7 @@ cp .env.example .env   # then edit it
 | `ATLAS_CHECK` | no | Default `true` |
 | `ENABLE_COMMANDS` | no | Default `true`. Enables `/ptn`, `/servant`, `/nikke`, `/student`, `/agent`, `/bd2`, `/genshin`, `/hi3`, `/hsr`, `/resonator`, `/arknights`, `/endfield`, `/azurlane`, `/nte`, `/weapon` and `/tier-list` (keeps a gateway connection open) |
 | `NIKKE_CHECK` | no | Default `true` |
+| `FGO_EVENTS` | no | Default `true`. FGO JP event announcements, see *FGO JP event tracking* |
 | `NIKKE_API_URL` | no | Default `https://nikke-api.pages.dev` (data source for `/nikke`) |
 | `SCHALEDB_URL` | no | Default `https://schaledb.com` (data source for `/student`) |
 | `ZZZ_API_URL` | no | Default `https://static.nanoka.cc` (data source for `/agent` & `/weapon zzz`) |

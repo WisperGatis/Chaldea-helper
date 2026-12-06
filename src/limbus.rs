@@ -5,12 +5,14 @@ use regex::Regex;
 use reqwest::Client;
 use serde_json::Value;
 
+/// Identities and E.G.O (both listed by wiki page title) for the Limbus commands.
 #[derive(Default)]
 pub struct LimbusIndex {
     pub identities: Vec<LimbusEntry>,
     pub egos: Vec<LimbusEntry>,
 }
 
+/// One wiki page title in autocomplete. The full page is fetched only when it's chosen.
 pub struct LimbusEntry {
     pub title: String,
     order: u64,
@@ -26,6 +28,7 @@ impl Searchable for LimbusEntry {
     fn order(&self) -> u64 { self.order }
 }
 
+/// One skill or passive shown in an embed. `meta` is the small line under the name.
 pub struct LimbusSkill {
     pub label: String,
     pub name: String,
@@ -33,6 +36,7 @@ pub struct LimbusSkill {
     pub meta: String,
 }
 
+/// Everything the Identity embed shows.
 pub struct IdentityView {
     pub title: String,
     pub url: String,
@@ -48,6 +52,7 @@ pub struct IdentityView {
     pub skills: Vec<LimbusSkill>,
 }
 
+/// Everything the E.G.O embed shows.
 pub struct EgoView {
     pub title: String,
     pub url: String,
@@ -62,6 +67,7 @@ pub struct EgoView {
     pub skills: Vec<LimbusSkill>,
 }
 
+/// Removes the accents this wiki's titles use, so "Ō" can be typed as "o".
 fn fold_latin(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
@@ -76,6 +82,8 @@ fn fold_latin(s: &str) -> String {
     out
 }
 
+/// Lists every article in a wiki category (e.g. all identities), following the paging token.
+/// `idx` counts entries in listing order and becomes the sort key.
 async fn fetch_category(http: &Client, api: &str, category: &str) -> Result<Vec<LimbusEntry>> {
     let mut out = Vec::new();
     let mut cmcontinue: Option<String> = None;
@@ -96,6 +104,7 @@ async fn fetch_category(http: &Client, api: &str, category: &str) -> Result<Vec<
         if let Some(arr) = v["query"]["categorymembers"].as_array() {
             for item in arr {
                 let title = item["title"].as_str().unwrap_or("").trim().to_string();
+                // "List of ..." pages are index pages from the wiki, not characters, so skip them.
                 if title.is_empty() || title.starts_with("List of") {
                     continue;
                 }
@@ -119,6 +128,8 @@ async fn fetch_category(http: &Client, api: &str, category: &str) -> Result<Vec<
     Ok(out)
 }
 
+/// Loads both categories at once. Identities are required. E.G.O is optional, so a failure there
+/// gives an empty list instead of an error.
 pub async fn fetch_index(http: &Client, api: &str) -> Result<LimbusIndex> {
     let (ids, egos) = tokio::join!(
         fetch_category(http, api, "Category:Identities"),
@@ -130,7 +141,10 @@ pub async fn fetch_index(http: &Client, api: &str) -> Result<LimbusIndex> {
     })
 }
 
+/// Converts wiki markup to Discord text. Keyword-style templates become bold, `<br>` becomes a
+/// newline, links keep their label, and blank lines are dropped.
 fn clean_wikitext(raw: &str) -> String {
+    // Regexes are compiled on each call. That's fine: this runs a few dozen times per page.
     let comment_re = Regex::new(r"(?s)<!--.*?-->").unwrap();
     let br_re = Regex::new(r"(?i)<br\s*/?>").unwrap();
     let ref_re = Regex::new(r"(?s)<ref[^>]*>.*?</ref>|<ref[^/>]*/>").unwrap();
@@ -158,6 +172,8 @@ fn clean_wikitext(raw: &str) -> String {
 }
 
 /// Extracts a top-level `|key=value` from a MediaWiki template block (respecting nested `{{...}}`).
+/// Brace depth is tracked, so a `|key=` inside a nested template is ignored. The value ends at
+/// the next `|` line or at the closing braces.
 fn extract_field(block: &str, key: &str) -> String {
     let needle = format!("|{key}=");
     let needle_b = needle.as_bytes();
@@ -208,6 +224,8 @@ fn extract_field(block: &str, key: &str) -> String {
     String::new()
 }
 
+/// Returns the full text of the first `{{name ...}}` template in the page, with its braces
+/// balanced. If the braces never close, it returns everything after the start.
 fn find_template(wikitext: &str, name: &str) -> Option<String> {
     let marker = format!("{{{{{name}");
     let start = wikitext.find(&marker)?;
@@ -233,6 +251,9 @@ fn find_template(wikitext: &str, name: &str) -> Option<String> {
     Some(wikitext[start..].to_string())
 }
 
+/// Builds one skill from its template. Tries `UptieSkills`, then `Skill`, then `Defense`.
+/// Coin-specific effects (`ce1`..`ce4`) are labelled with their coin number. Returns None if
+/// the skill has no name.
 fn parse_skill_block(label: &str, raw: &str) -> Option<LimbusSkill> {
     let tpl = find_template(raw, "UptieSkills")
         .or_else(|| find_template(raw, "Skill"))
@@ -285,6 +306,7 @@ fn parse_skill_block(label: &str, raw: &str) -> Option<LimbusSkill> {
     })
 }
 
+/// Asks the wiki for the direct URL of an image file. `None` if anything goes wrong.
 async fn resolve_image_url(http: &Client, api: &str, file_title: &str) -> Option<String> {
     let v: Value = http
         .get(api)
@@ -305,6 +327,7 @@ async fn resolve_image_url(http: &Client, api: &str, file_title: &str) -> Option
         .map(String::from)
 }
 
+/// Link to a wiki article. Spaces become underscores. Colons stay as they are.
 fn wiki_url(title: &str) -> String {
     let encoded: String = title
         .replace(' ', "_")
@@ -317,6 +340,7 @@ fn wiki_url(title: &str) -> String {
     format!("https://limbuscompany.wiki.gg/wiki/{encoded}")
 }
 
+/// Fetches and parses an Identity page. Returns None if the page has no wikitext.
 pub async fn fetch_identity(http: &Client, api: &str, title: &str) -> Result<Option<IdentityView>> {
     let v: Value = http
         .get(api)
@@ -341,6 +365,7 @@ pub async fn fetch_identity(http: &Client, api: &str, title: &str) -> Result<Opt
     let tpl = find_template(wikitext, "IDPage").unwrap_or_else(|| wikitext.to_string());
 
     let sinner = clean_wikitext(&extract_field(&tpl, "sinner"));
+    // Rarity is the Identity's star level. Defaults to 3 when the page doesn't say.
     let rarity = extract_field(&tpl, "rarity").parse::<u8>().unwrap_or(3);
     let season = clean_wikitext(&extract_field(&tpl, "season"));
     let world = clean_wikitext(&extract_field(&tpl, "world"));
@@ -381,7 +406,7 @@ pub async fn fetch_identity(http: &Client, api: &str, title: &str) -> Result<Opt
         }
     }
 
-    // Passives
+    // Passives: combat passives 1 and 2, plus the support passive, are combined into one skill entry.
     let mut passive_parts = Vec::new();
     for (k, tag) in [("passive1", "Combat Passive"), ("passive2", "Combat Passive 2"), ("support", "Support Passive")] {
         let raw = extract_field(&tpl, k);
@@ -401,7 +426,7 @@ pub async fn fetch_identity(http: &Client, api: &str, title: &str) -> Result<Opt
         });
     }
 
-    // Pick Uptie 3 full art if listed in page images.
+    // Pick the best image: the Uptie 3 full art first, then any "Full" image, then any non-icon PNG.
     let img_file = page["images"].as_array().and_then(|arr| {
         let names: Vec<&str> = arr.iter().filter_map(|x| x["title"].as_str()).collect();
         names
@@ -432,6 +457,7 @@ pub async fn fetch_identity(http: &Client, api: &str, title: &str) -> Result<Opt
     }))
 }
 
+/// Fetches and parses an E.G.O page. Returns None if the page has no wikitext.
 pub async fn fetch_ego(http: &Client, api: &str, title: &str) -> Result<Option<EgoView>> {
     let v: Value = http
         .get(api)
@@ -497,6 +523,8 @@ pub async fn fetch_ego(http: &Client, api: &str, title: &str) -> Result<Option<E
     }
     let resistances = res_parts.join(" · ");
 
+    // Awakening and Corrosion skills: take the highest-level version the page has. The
+    // list goes from highest to lowest, and we stop at the first one that parses.
     let mut skills = Vec::new();
     for k in ["askill5", "askill4", "askill3", "askill1"] {
         let raw = extract_field(&tpl, k);

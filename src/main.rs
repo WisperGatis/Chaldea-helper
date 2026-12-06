@@ -8,6 +8,7 @@ mod config;
 mod describe;
 mod e7;
 mod endfield;
+mod fgo_events;
 mod gbf;
 mod genshin;
 mod gfl2;
@@ -38,19 +39,28 @@ use state::State;
 use std::{sync::{Arc, RwLock}, time::Duration};
 use tracing::{error, info, warn};
 
+/// Entry point. Starts the background jobs, then (optionally) the Discord slash-command
+/// gateway, and waits for Ctrl+C / SIGTERM before shutting everything down.
 #[tokio::main]
 async fn main() -> Result<()> {
+    // Log level comes from RUST_LOG if set, otherwise "info".
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .init();
 
+    // Config reads env vars (and .env) once here; everything else gets it through Arc.
     let cfg = Arc::new(Config::from_env()?);
+    // One shared HTTP client (with our User-Agent and timeout) for all the background tasks.
     let http = sources::client()?;
 
+    // Two always-on jobs: the update poller and the daily-reset reminders.
     let dest = Arc::new(notify::Dest::new(&cfg));
     let poller = tokio::spawn(poll_loop(cfg.clone(), http.clone(), dest.clone()));
     let resets = tokio::spawn(reset::run(cfg.clone(), dest));
 
+    // The /slash-command bot only runs when ENABLE_COMMANDS is on. Each game gets its own
+    // in-memory index: an empty container here, filled by a refresh_* task spawned below.
+    // The Arc<RwLock<..>> is shared between the refresher (writer) and the command handler (reader).
     if cfg.enable_commands {
         let servants = Arc::new(RwLock::new(Vec::new()));
         tokio::spawn(refresh_servants(http.clone(), servants.clone()));
@@ -94,6 +104,8 @@ async fn main() -> Result<()> {
         tokio::spawn(refresh_e7(http.clone(), e7.clone()));
         let gbf = Arc::new(RwLock::new(gbf::GbfIndex::default()));
         tokio::spawn(refresh_gbf(http.clone(), cfg.gbf_api.clone(), gbf.clone()));
+        // Hand every index and per-game API base URL to the command handler. The handler
+        // holds these for its whole lifetime, so it can answer /commands without refetching.
         let handler = commands::Handler {
             http: http.clone(),
             servants,
@@ -131,22 +143,39 @@ async fn main() -> Result<()> {
             gbf,
             gbf_api: cfg.gbf_api.clone(),
         };
+        // Empty intents: we only receive interaction events (slash commands and autocomplete),
+        // not messages or member lists, so we don't ask Discord for any privileged data.
         let mut client = serenity::Client::builder(&cfg.token, serenity::all::GatewayIntents::empty())
             .event_handler(handler)
             .await?;
+        // Run until the gateway dies or we get a shutdown signal, whichever comes first.
         tokio::select! {
             r = client.start() => { error!("gateway stopped: {r:?}"); }
             _ = shutdown() => { info!("shutting down"); }
         }
     } else {
+        // No bot: just sit here until told to stop, so the poller and reset jobs keep running.
         shutdown().await;
         info!("shutting down");
     }
+    // Stop the background tasks. They run forever, so abort is how we end them.
     poller.abort();
     resets.abort();
     Ok(())
 }
 
+// ---------------------------------------------------------------------------
+// refresh_* tasks
+//
+// Every game has one of these. The pattern is the same each time:
+//   * download that game's index (or list) via its fetch_* function,
+//   * store it in the shared RwLock so the command handler can read it,
+//   * sleep before the next refresh: 6h / 12h on success, 10 min on failure.
+// The short retry on failure means a flaky API recovers quickly without hammering it.
+// The info! message after a success is only a log line; the data itself lives in `out`.
+// ---------------------------------------------------------------------------
+
+/// Atlas servant list for /servant. Refreshed daily.
 async fn refresh_servants(http: reqwest::Client, out: Arc<RwLock<Vec<atlas::ServantEntry>>>) {
     loop {
         let wait = match atlas::fetch_list(&http).await {
@@ -164,6 +193,7 @@ async fn refresh_servants(http: reqwest::Client, out: Arc<RwLock<Vec<atlas::Serv
     }
 }
 
+/// NIKKE roster. Refreshed every 6h because new characters ship often.
 async fn refresh_nikkes(http: reqwest::Client, base: String, out: Arc<RwLock<Vec<nikke::NikkeEntry>>>) {
     loop {
         let wait = match nikke::fetch_list(&http, &base).await {
@@ -181,6 +211,7 @@ async fn refresh_nikkes(http: reqwest::Client, base: String, out: Arc<RwLock<Vec
     }
 }
 
+/// Blue Archive students (from SchaleDB). Refreshed every 6h.
 async fn refresh_students(http: reqwest::Client, base: String, out: Arc<RwLock<Vec<bluearchive::StudentEntry>>>) {
     loop {
         let wait = match bluearchive::fetch_list(&http, &base).await {
@@ -492,21 +523,33 @@ async fn refresh_gbf(http: reqwest::Client, base: String, out: Arc<RwLock<gbf::G
     }
 }
 
+/// Runs the update poller. If it fails at startup (bad regex, etc.) it logs and exits,
+/// but the bot and the reset reminders keep running.
 async fn poll_loop(cfg: Arc<Config>, http: reqwest::Client, dest: Arc<notify::Dest>) {
     if let Err(e) = poll_inner(&cfg, &http, &dest).await {
         error!("poller stopped: {e:#}");
     }
 }
 
+/// The update-check loop. Every `interval` it checks each enabled source, compares the
+/// version against `state.json`, and posts an embed when a version has changed.
 async fn poll_inner(cfg: &Config, http: &reqwest::Client, dest: &notify::Dest) -> Result<()> {
+    // Compile the BlackMod version regex once; it's reused on every tick.
     let re = Regex::new(&cfg.blackmod_regex)?;
+    // Last-seen versions. A missing file is fine: the first run just records baselines.
     let mut state = State::load(&cfg.state_path).await;
+    // The FGO event cache sits next to state.json (same directory, different file name).
+    let events_path = cfg.state_path.with_file_name("fgo_events.json");
+    let mut events = fgo_events::EventCache::load(&events_path).await;
 
     info!("started; checking every {:?}", cfg.interval);
     let mut ticker = tokio::time::interval(cfg.interval);
     loop {
+        // The first tick fires immediately, so we check once at startup.
         ticker.tick().await;
 
+        // Collect what we can see this tick. A failing source is logged and skipped;
+        // it never stops the other sources from being checked.
         let mut seen: Vec<Observation> = Vec::new();
         if let Some(url) = &cfg.blackmod_url {
             match sources::blackmod(http, url, &re).await {
@@ -521,6 +564,7 @@ async fn poll_inner(cfg: &Config, http: &reqwest::Client, dest: &notify::Dest) -
             }
         }
 
+        // NIKKE is checked through the App Store, so it needs the bundle id and store country.
         if cfg.nikke_check {
             match sources::nikke_store(http, &cfg.nikke_bundle_id, &cfg.nikke_country).await {
                 Ok(o) => seen.push(o),
@@ -528,8 +572,18 @@ async fn poll_inner(cfg: &Config, http: &reqwest::Client, dest: &notify::Dest) -
             }
         }
 
+        // A new Atlas JP version means the game was patched, so event data may have changed.
+        let atlas_moved = seen.iter().any(|o| {
+            o.source == sources::ATLAS_JP_SOURCE && state.0.get(o.source).map(String::as_str) != Some(o.version.as_str())
+        });
+        if cfg.fgo_events {
+            fgo_events::tick(http, dest, &mut events, &events_path, atlas_moved).await;
+        }
+
+        // Compare each observation with the saved version and announce real changes.
         for obs in seen {
             let old = state.0.get(obs.source).cloned();
+            // Same version as last time: nothing to do.
             if old.as_deref() == Some(obs.version.as_str()) {
                 continue;
             }
@@ -537,12 +591,16 @@ async fn poll_inner(cfg: &Config, http: &reqwest::Client, dest: &notify::Dest) -
             if let Some(old) = old {
                 info!("{}: {old} -> {}", obs.source, obs.version);
                 if let Err(e) = send_update(dest, &obs, &old).await {
+                    // Discord was unreachable. Skip saving so the next tick sees the
+                    // change again and retries the notification.
                     error!("discord send failed, will retry next tick: {e:#}");
                     continue; // don't record, so we retry
                 }
             } else {
                 info!("{}: baseline {}", obs.source, obs.version);
             }
+            // Record the new version and write state.json straight away, so a restart
+            // doesn't announce the same update twice.
             state.0.insert(obs.source.to_string(), obs.version);
             if let Err(e) = state.save(&cfg.state_path).await {
                 error!("could not save state: {e:#}");
@@ -551,8 +609,11 @@ async fn poll_inner(cfg: &Config, http: &reqwest::Client, dest: &notify::Dest) -
     }
 }
 
+/// Builds the "update detected" embed and sends it. `old` is the previously saved version.
 async fn send_update(dest: &notify::Dest, o: &Observation, old: &str) -> Result<()> {
     let mut desc = format!("**{}**\n`{old}` → `{}`", o.source, o.version);
+    // Add release notes if the source provided any. Discord caps embed text, so trim to
+    // 900 characters (counted as chars, not bytes, so Japanese text isn't cut mid-character).
     if let Some(n) = o.notes.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
         let short: String = n.chars().take(900).collect();
         desc.push_str(&format!("\n\n{short}{}", if n.chars().count() > 900 { "…" } else { "" }));
@@ -568,6 +629,8 @@ async fn send_update(dest: &notify::Dest, o: &Observation, old: &str) -> Result<
     dest.send(embed).await
 }
 
+/// Resolves when the process is asked to stop: Ctrl+C everywhere, plus SIGTERM on Unix
+/// (which is what systemd and Docker send on stop).
 async fn shutdown() {
     #[cfg(unix)]
     {
@@ -580,6 +643,7 @@ async fn shutdown() {
 }
 
 // Keep the last good roster during transient wiki failures.
+// (A failed fetch leaves `out` alone, so the old roster stays in use until a fetch succeeds.)
 async fn refresh_ptn(http: reqwest::Client, out: Arc<RwLock<Vec<ptn::Sinner>>>) {
     loop {
         let wait = match ptn::fetch_index(&http).await {

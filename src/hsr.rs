@@ -7,6 +7,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 use tracing::warn;
 
+/// Characters and light cones. `version` is the data version from the nanoka manifest.
 #[derive(Default)]
 pub struct HsrIndex {
     pub version: String,
@@ -14,6 +15,7 @@ pub struct HsrIndex {
     pub lightcones: Vec<LightConeEntry>,
 }
 
+/// One character in autocomplete. `order` is the release number, so newer characters rank first.
 pub struct HsrEntry {
     pub id: String,
     pub name: String,
@@ -34,6 +36,7 @@ impl Searchable for HsrEntry {
     fn order(&self) -> u64 { self.order }
 }
 
+/// One light cone (weapon) in autocomplete.
 pub struct LightConeEntry {
     pub id: String,
     pub name: String,
@@ -53,6 +56,7 @@ impl Searchable for LightConeEntry {
     fn order(&self) -> u64 { self.order }
 }
 
+/// Everything the light cone embed shows.
 pub struct LightConeView {
     pub name: String,
     pub jp_name: Option<String>,
@@ -66,6 +70,7 @@ pub struct LightConeView {
     pub image: String,
 }
 
+/// One skill row in the character embed (Basic ATK, Skill, Ultimate, Talent, Traces, and so on).
 pub struct Skill {
     pub label: String,
     pub name: String,
@@ -74,6 +79,7 @@ pub struct Skill {
     pub meta: String,
 }
 
+/// Everything the character embed shows.
 pub struct HsrView {
     pub name: String,
     pub jp_name: Option<String>,
@@ -92,6 +98,7 @@ fn st(v: &Value) -> &str {
     v.as_str().unwrap_or("")
 }
 
+/// Star rating from a rarity code. Anything unrecognised is shown as 4★.
 fn rarity_num(s: &str) -> u8 {
     match s {
         "CombatPowerAvatarRarityType5" | "CombatPowerLightconeRarity5" => 5,
@@ -101,6 +108,7 @@ fn rarity_num(s: &str) -> u8 {
     }
 }
 
+/// Maps the internal path name (`Warrior`, `Rogue`...) to the in-game Path name (Destruction, The Hunt...).
 fn path_label(s: &str) -> &'static str {
     match s {
         "Warrior" => "Destruction",
@@ -116,6 +124,7 @@ fn path_label(s: &str) -> &'static str {
     }
 }
 
+/// Maps the internal element name to the in-game one (Thunder becomes Lightning).
 fn element_label(s: &str) -> &'static str {
     match s {
         "Physical" => "Physical",
@@ -129,6 +138,9 @@ fn element_label(s: &str) -> &'static str {
     }
 }
 
+/// The Trailblazer has a placeholder name. We replace it with "Trailblazer (Caelus · Path)"
+/// or "(Stelle · Path)", depending on which gender model the icon belongs to. The second value
+/// is extra search text (the Chinese/Japanese name).
 fn display_name(raw_name: &str, icon: &str, path: &str) -> (String, &'static str) {
     if raw_name == "{NICKNAME}" {
         let (mc, extra) = if icon.starts_with("playerboy") {
@@ -149,11 +161,14 @@ fn display_name(raw_name: &str, icon: &str, path: &str) -> (String, &'static str
     }
 }
 
+/// Removes ruby (furigana) markers like `{RUBY_B#...}`. Those are pronunciation guides,
+/// so they don't belong in names or search text.
 fn strip_ruby(s: &str) -> String {
     let ruby = Regex::new(r"\{RUBY_[BE](?:#[^}]*)?\}").unwrap();
     ruby.replace_all(s, "").to_string()
 }
 
+/// Builds the character list from the nanoka object (keyed by id).
 fn parse_chars(v: &Value) -> Result<Vec<HsrEntry>> {
     let obj = v.as_object().context("hsr character list was not a JSON object")?;
     let mut out = Vec::with_capacity(obj.len());
@@ -189,6 +204,7 @@ fn parse_chars(v: &Value) -> Result<Vec<HsrEntry>> {
     Ok(out)
 }
 
+/// Builds the light cone list. Same shape as the character list, with a sort key from rarity and id.
 fn parse_lightcones(v: &Value) -> Result<Vec<LightConeEntry>> {
     let obj = v.as_object().context("hsr lightcone list was not a JSON object")?;
     let mut out = Vec::with_capacity(obj.len());
@@ -219,6 +235,8 @@ fn parse_lightcones(v: &Value) -> Result<Vec<LightConeEntry>> {
     Ok(out)
 }
 
+/// Looks up the current HSR data version, then downloads characters and light cones in parallel.
+/// Characters are required. Light cones are optional.
 pub async fn fetch_index(http: &Client, base: &str) -> Result<HsrIndex> {
     let manifest: Value = http
         .get(format!("{base}/manifest.json"))
@@ -254,6 +272,8 @@ pub async fn fetch_index(http: &Client, base: &str) -> Result<HsrIndex> {
     Ok(HsrIndex { version, chars, lightcones })
 }
 
+/// Turns HSR's skill text into Discord text. Placeholders look like `#1[i]%`: the number
+/// is the parameter index, `[i]`/`[f1]`/`[f2]` is the format, and a trailing `%` means percent.
 struct Formatter {
     param_re: Regex,
     gender_re: Regex,
@@ -262,6 +282,7 @@ struct Formatter {
 }
 
 impl Formatter {
+    /// Compiles the regexes once. Reuse the same Formatter for a whole view.
     fn new() -> Self {
         Self {
             param_re: Regex::new(r"#(\d+)\[([^\]]+)\](%?)").unwrap(),
@@ -271,12 +292,14 @@ impl Formatter {
         }
     }
 
+    /// Strips ruby and tags from text that has no numbers to fill in (names, lore).
     fn clean_plain(&self, raw: &str) -> String {
         let s = self.ruby_re.replace_all(raw, "");
         let s = self.tag_re.replace_all(&s, "");
         s.trim().to_string()
     }
 
+    /// Formats one parameter. Percent values are multiplied by 100 first, so 0.36 becomes "36%".
     fn format_num(val: f64, spec: &str, is_pct: bool) -> String {
         let scaled = if is_pct { val * 100.0 } else { val };
         let formatted = match spec {
@@ -292,6 +315,7 @@ impl Formatter {
         }
     }
 
+    /// Fills in the placeholders with one set of parameter values (no level comparison).
     fn format(&self, raw: &str, params: &[f64]) -> String {
         let s = raw.replace("\\n", "\n").replace("{NICKNAME}", "Trailblazer");
         let s = self.ruby_re.replace_all(&s, "");
@@ -308,6 +332,8 @@ impl Formatter {
         s.trim().to_string()
     }
 
+    /// Like `format`, but shows "low → high" when a value changes between two levels
+    /// (used for light cone superimposition 1 and 5).
     fn format_range(&self, raw: &str, p1: &[f64], p5: &[f64]) -> String {
         let s = raw.replace("\\n", "\n").replace("{NICKNAME}", "Trailblazer");
         let s = self.ruby_re.replace_all(&s, "");
@@ -332,6 +358,8 @@ impl Formatter {
     }
 }
 
+/// The parameter list at a given level. Falls back to the highest level present if the
+/// requested one is missing.
 fn params_for_level(skill: &Value, target_level: &str) -> Vec<f64> {
     let Some(levels) = skill["level"].as_object() else {
         return Vec::new();
@@ -349,6 +377,7 @@ fn params_for_level(skill: &Value, target_level: &str) -> Vec<f64> {
         .unwrap_or_default()
 }
 
+/// Builds the skill icon URL from a raw icon path, keeping only the file name (without extension).
 fn icon_url(base: &str, raw: &str) -> Option<String> {
     let stem = raw.rsplit('/').next()?.trim_end_matches(".png").trim_end_matches(".webp");
     if stem.is_empty() {
@@ -358,6 +387,7 @@ fn icon_url(base: &str, raw: &str) -> Option<String> {
     }
 }
 
+/// Builds the character embed: skill groups, memosprite skills (Remembrance), and traces.
 fn parse_view(base: &str, id: &str, c: &Value, jp_name: Option<String>) -> HsrView {
     let fmt = Formatter::new();
     let path = path_label(st(&c["base_type"]));
@@ -399,7 +429,8 @@ fn parse_view(base: &str, id: &str, c: &Value, jp_name: Option<String>) -> HsrVi
     }
     major_traces.sort_by_key(|(p, _, _, _)| *p);
 
-    // Collect skills sorted by numeric ID and group by type in canonical order.
+    // Collect skills sorted by numeric ID, then group them by type in the display order below.
+    // Each group shows its numbers at a fixed level: basic ATK at 6, skills at 10, technique at 1.
     let mut raw_skills: Vec<(u64, &Value)> = c["skills"]
         .as_object()
         .map(|m| {
@@ -411,6 +442,7 @@ fn parse_view(base: &str, id: &str, c: &Value, jp_name: Option<String>) -> HsrVi
     raw_skills.sort_by_key(|(sid, _)| *sid);
 
     let mut skills = Vec::new();
+    // (skill type in the data, label shown, level to read numbers from). `None` type means talent.
     const GROUPS: [(Option<&str>, &str, &str); 6] = [
         (Some("Normal"), "Basic ATK", "6"),
         (Some("BPSkill"), "Skill", "10"),
@@ -432,6 +464,8 @@ fn parse_view(base: &str, id: &str, c: &Value, jp_name: Option<String>) -> HsrVi
         if matching.is_empty() {
             continue;
         }
+        // Several skills can share one type (e.g. enhanced variants). They're listed under the
+        // first one's name, with each variant's own name as a sub-heading.
         let first_id = matching[0].0;
         let first_name = fmt.clean_plain(st(&matching[0].1["name"]));
         let icon = skill_icons.get(&first_id).cloned();
@@ -453,6 +487,7 @@ fn parse_view(base: &str, id: &str, c: &Value, jp_name: Option<String>) -> HsrVi
         if parts.is_empty() {
             continue;
         }
+        // Ultimate shows its energy cost. Other tags are shown except the internal MazeAttack one.
         let mut meta_parts = Vec::new();
         if want_type == Some("Ultra") && energy > 0 {
             meta_parts.push(format!("Energy {energy}"));
@@ -500,7 +535,7 @@ fn parse_view(base: &str, id: &str, c: &Value, jp_name: Option<String>) -> HsrVi
         }
     }
 
-    // Major Traces (A2 / A4 / A6) combined into one embed.
+    // Major Traces (A2 / A4 / A6) combined into one embed, labelled with the ascension they unlock at.
     if !major_traces.is_empty() {
         let first_icon = major_traces.iter().find_map(|(_, _, _, ic)| ic.clone());
         let body = major_traces
@@ -556,6 +591,8 @@ pub async fn fetch_view(
     Ok(Some(parse_view(base, id, &c, jp_name)))
 }
 
+/// Light cone stats at its max level. The base values are the level-1 numbers, and each
+/// `_add` value is the per-level increase.
 fn format_lc_stats(stats: &Value) -> String {
     let Some(s) = stats.as_array().and_then(|a| a.last()) else {
         return String::new();
@@ -568,6 +605,7 @@ fn format_lc_stats(stats: &Value) -> String {
     format!("Lv.{lv}: **HP {hp}** · **ATK {atk}** · **DEF {def}**")
 }
 
+/// Builds the light cone embed: stats, the superimposition passive (1 vs 5), and lore.
 fn parse_lightcone_view(base: &str, id: &str, lc: &Value, jp_name: Option<String>) -> LightConeView {
     let fmt = Formatter::new();
     let name = fmt.clean_plain(st(&lc["name"]));

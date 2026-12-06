@@ -14,12 +14,14 @@ const FRIBBELS_ARTIFACTS_URL: &str =
     "https://raw.githubusercontent.com/fribbels/Fribbels-Epic-7-Optimizer/main/data/cache/artifactdata.json";
 const CECILIA_ARTIFACTS_URL: &str = "https://ceciliabot.github.io/data/artifacts.json";
 
+/// Everything the Epic Seven commands search: heroes and artifacts, merged from several sources.
 #[derive(Clone, Debug, Default)]
 pub struct E7Index {
     pub heroes: Vec<HeroEntry>,
     pub artifacts: Vec<ArtifactEntry>,
 }
 
+/// One hero for autocomplete. The stats are the fully awakened 6★ (or 5★) values at level 60 (50).
 #[derive(Clone, Debug)]
 pub struct HeroEntry {
     pub slug: String,
@@ -51,6 +53,7 @@ impl Searchable for HeroEntry {
 }
 
 impl HeroEntry {
+    /// The label shown in the autocomplete dropdown, e.g. "Abigail (5★ Ice Thief)".
     pub fn choice_label(&self) -> String {
         format!(
             "{} ({}★ {} {})",
@@ -62,6 +65,7 @@ impl HeroEntry {
     }
 }
 
+/// One artifact for autocomplete. `base_atk`/`base_hp` come from Fribbels' stat data when we have it.
 #[derive(Clone, Debug)]
 pub struct ArtifactEntry {
     pub slug: String,
@@ -84,6 +88,7 @@ impl Searchable for ArtifactEntry {
 }
 
 impl ArtifactEntry {
+    /// Autocomplete label, e.g. "Immortal Wing (5★ All Classes)".
     pub fn choice_label(&self) -> String {
         let cls = if self.role.is_empty() {
             "All Classes".to_string()
@@ -94,6 +99,7 @@ impl ArtifactEntry {
     }
 }
 
+/// One hero skill, plus its soulburn text if the hero has one.
 pub struct HeroSkill {
     pub name: String,
     pub meta: String,
@@ -101,6 +107,7 @@ pub struct HeroSkill {
     pub soulburn: Option<String>,
 }
 
+/// Everything the /hero embed shows.
 pub struct HeroView {
     pub name: String,
     pub rarity: u8,
@@ -114,6 +121,7 @@ pub struct HeroView {
     pub colour: u32,
 }
 
+/// Everything the /artifact embed shows.
 pub struct ArtifactView {
     pub name: String,
     pub rarity: u8,
@@ -125,6 +133,9 @@ pub struct ArtifactView {
     pub colour: u32,
 }
 
+/// Downloads the three data files in parallel (any failure fails the whole load), then merges
+/// them. Heroes come from Fribbels. Artifacts come from CeciliaBot, with Fribbels filling in
+/// stats and any artifacts CeciliaBot is missing.
 pub async fn fetch_index(http: &Client) -> Result<E7Index> {
     let (heroes_json, cecilia_arts_json, fribbels_arts_json) = tokio::try_join!(
         async {
@@ -156,6 +167,7 @@ pub async fn fetch_index(http: &Client) -> Result<E7Index> {
         }
     )?;
 
+    // Heroes: the JSON is an object keyed by name. `i` is the position, used for sort order.
     let mut heroes = Vec::new();
     if let Some(map) = heroes_json.as_object() {
         for (i, (key_name, h)) in map.iter().enumerate() {
@@ -177,6 +189,7 @@ pub async fn fetch_index(http: &Client) -> Result<E7Index> {
             let attribute = h.get("attribute").and_then(Value::as_str).unwrap_or("").to_string();
             let role = h.get("role").and_then(Value::as_str).unwrap_or("").to_string();
             let zodiac = h.get("zodiac").and_then(Value::as_str).unwrap_or("").to_string();
+            // Stats at the best realistic level: lv60 for 6★, falling back to lv50 for 5★.
             let st = h
                 .pointer("/calculatedStatus/lv60SixStarFullyAwakened")
                 .or_else(|| h.pointer("/calculatedStatus/lv50FiveStarFullyAwakened"));
@@ -184,6 +197,8 @@ pub async fn fetch_index(http: &Client) -> Result<E7Index> {
             let def = st.and_then(|s| s.get("def")).and_then(Value::as_f64).unwrap_or(0.0).round() as u32;
             let hp = st.and_then(|s| s.get("hp")).and_then(Value::as_f64).unwrap_or(0.0).round() as u32;
             let spd = st.and_then(|s| s.get("spd")).and_then(Value::as_f64).unwrap_or(0.0).round() as u32;
+            // Crit, crit damage, effectiveness and resistance come as fractions; store them as whole percents.
+            // The defaults (15% crit, 150% crit damage) are the game's base values.
             let chc = (st.and_then(|s| s.get("chc")).and_then(Value::as_f64).unwrap_or(0.15) * 100.0).round() as u32;
             let chd = (st.and_then(|s| s.get("chd")).and_then(Value::as_f64).unwrap_or(1.5) * 100.0).round() as u32;
             let eff = (st.and_then(|s| s.get("eff")).and_then(Value::as_f64).unwrap_or(0.0) * 100.0).round() as u32;
@@ -220,7 +235,7 @@ pub async fn fetch_index(http: &Client) -> Result<E7Index> {
         }
     }
 
-    // Build Fribbels artifact stats lookup by normalized name
+    // Build Fribbels artifact stats lookup by normalized name, so CeciliaBot entries can find their stats.
     let mut art_stats: HashMap<String, (u32, u32)> = HashMap::new();
     if let Some(map) = fribbels_arts_json.as_object() {
         for (k, v) in map {
@@ -231,6 +246,8 @@ pub async fn fetch_index(http: &Client) -> Result<E7Index> {
         }
     }
 
+    // Artifacts from CeciliaBot first. `seen_art` records names already added so the
+    // Fribbels-only pass below doesn't add them a second time.
     let mut artifacts = Vec::new();
     let mut seen_art = HashMap::<String, usize>::new();
     if let Some(map) = cecilia_arts_json.as_object() {
@@ -265,7 +282,7 @@ pub async fn fetch_index(http: &Client) -> Result<E7Index> {
             });
         }
     }
-    // Add any Fribbels-only artifacts not in CeciliaBot
+    // Add any Fribbels-only artifacts not in CeciliaBot (skipping names we already have).
     if let Some(map) = fribbels_arts_json.as_object() {
         for (i, (k, a)) in map.iter().enumerate() {
             let name = a.get("name").and_then(Value::as_str).unwrap_or(k).trim().to_string();
@@ -298,6 +315,8 @@ pub async fn fetch_index(http: &Client) -> Result<E7Index> {
     Ok(E7Index { heroes, artifacts })
 }
 
+/// Builds the hero embed. Skills are scraped from the Epic7DB hero page. If that page fails,
+/// the embed still shows stats and the portrait, just without skill text.
 pub async fn fetch_hero(http: &Client, base: &str, h: &HeroEntry) -> Result<HeroView> {
     let base = base.trim_end_matches('/');
     let url = format!("{base}/heroes/{}", h.slug);
@@ -314,6 +333,7 @@ pub async fn fetch_hero(http: &Client, base: &str, h: &HeroEntry) -> Result<Hero
         h.atk, h.def, h.hp, h.spd, h.chc, h.chd, h.eff, h.efr
     );
 
+    // Prefer the Epic7DB portrait. If there's no slug, fall back to the icon from the data file.
     let portrait = if !h.slug.is_empty() {
         format!("{base}/images/heroes/{}.webp", h.slug)
     } else {
@@ -334,6 +354,8 @@ pub async fn fetch_hero(http: &Client, base: &str, h: &HeroEntry) -> Result<Hero
     })
 }
 
+/// Builds the artifact embed. Effect and max stats come from Epic7DB. If the page gives
+/// neither, we fall back to base stats from the data file, and error only if both are missing.
 pub async fn fetch_artifact(http: &Client, base: &str, a: &ArtifactEntry) -> Result<ArtifactView> {
     let base = base.trim_end_matches('/');
     let url = format!("{base}/artifacts/{}", a.slug);
@@ -377,6 +399,9 @@ pub async fn fetch_artifact(http: &Client, base: &str, a: &ArtifactEntry) -> Res
     })
 }
 
+/// Pulls skills out of an Epic7DB hero page with regexes. Each skill is an "accordion" block
+/// holding a title, cooldown, soul gain, description and optional soulburn text.
+/// Regexes are compiled once (OnceLock) because this runs on every /hero call.
 pub fn parse_epic7db_skills(html: &str) -> Vec<HeroSkill> {
     static RE_SKILL_SECTION: OnceLock<Regex> = OnceLock::new();
     static RE_H3: OnceLock<Regex> = OnceLock::new();
@@ -394,10 +419,12 @@ pub fn parse_epic7db_skills(html: &str) -> Vec<HeroSkill> {
     let re_bottom = RE_BOTTOM.get_or_init(|| Regex::new(r#"(?s)<div class="bottom"[^>]*>(.*?)</div>"#).unwrap());
     let re_sb = RE_SOULBURN.get_or_init(|| Regex::new(r#"(?s)<div class="soulburn"[^>]*>(.*?)</div>"#).unwrap());
 
+    // Only the skills section of the page matters. If it's missing, there are no skills.
     let Some(sec) = re_sec.captures(html).and_then(|c| c.get(1)).map(|m| m.as_str()) else {
         return Vec::new();
     };
 
+    // Split the section into one chunk per skill. `skip(1)` drops the text before the first skill.
     let mut out = Vec::new();
     for chunk in sec.split(r#"<div class="skill accordion"#).skip(1) {
         let Some(name) = re_h3
@@ -440,6 +467,8 @@ pub fn parse_epic7db_skills(html: &str) -> Vec<HeroSkill> {
     out
 }
 
+/// Pulls an artifact's effect text and its max-level ATK and HP out of an Epic7DB page.
+/// Returns (effect, max ATK, max HP). Missing pieces come back empty or None.
 pub fn parse_epic7db_artifact(html: &str) -> (String, Option<String>, Option<String>) {
     static RE_MAX: OnceLock<Regex> = OnceLock::new();
     static RE_P: OnceLock<Regex> = OnceLock::new();
@@ -478,6 +507,8 @@ pub fn parse_epic7db_artifact(html: &str) -> (String, Option<String>, Option<Str
     (effect, atk, hp)
 }
 
+/// Turns a small piece of HTML into plain text: tags become spaces, common entities are
+/// decoded, and runs of whitespace collapse to one space.
 pub fn clean_html(raw: &str) -> String {
     static RE_TAG: OnceLock<Regex> = OnceLock::new();
     static RE_WS: OnceLock<Regex> = OnceLock::new();
@@ -495,6 +526,7 @@ pub fn clean_html(raw: &str) -> String {
     re_ws.replace_all(s.trim(), " ").to_string()
 }
 
+/// Makes a URL-friendly slug: "Abigail's Wish" -> "abigail-s-wish". Non-ASCII characters are dropped.
 fn slugify(s: &str) -> String {
     let mut out = String::new();
     let mut prev_dash = false;
@@ -510,6 +542,7 @@ fn slugify(s: &str) -> String {
     out.trim_end_matches('-').to_string()
 }
 
+/// Capitalizes an element name for display. The data calls Earth "wind", which we show as "Earth".
 fn title_case(s: &str) -> String {
     match s.to_ascii_lowercase().as_str() {
         "wind" => "Earth".to_string(), // Fribbels uses "wind" for Earth
@@ -527,6 +560,7 @@ fn title_case(s: &str) -> String {
     }
 }
 
+/// Display name for a hero class. The data uses several spellings for some classes, so we map them all.
 fn role_label(s: &str) -> String {
     match s.to_ascii_lowercase().as_str() {
         "manauser" | "soul-weaver" | "soulweaver" => "Soul Weaver".to_string(),
@@ -539,6 +573,7 @@ fn role_label(s: &str) -> String {
     }
 }
 
+/// Embed accent colour for each element. Unknown elements get a neutral blurple.
 fn attr_colour(attr: &str) -> u32 {
     match attr.to_ascii_lowercase().as_str() {
         "fire" => 0xE74C3C,

@@ -5,12 +5,14 @@ use regex::Regex;
 use reqwest::Client;
 use serde_json::Value;
 
+/// Constructs (characters) and 6★ weapons, both listed by wiki page title.
 #[derive(Default)]
 pub struct PgrIndex {
     pub constructs: Vec<PgrEntry>,
     pub weapons: Vec<PgrEntry>,
 }
 
+/// One wiki page title in autocomplete. The page is only fetched once it's picked.
 pub struct PgrEntry {
     pub title: String,
     order: u64,
@@ -26,11 +28,13 @@ impl Searchable for PgrEntry {
     fn order(&self) -> u64 { self.order }
 }
 
+/// One headed block of text in the construct embed (Specialty, Active Skills, and so on).
 pub struct PgrSection {
     pub title: String,
     pub desc: String,
 }
 
+/// Everything the construct embed shows.
 pub struct ConstructView {
     pub title: String,
     pub url: String,
@@ -44,6 +48,7 @@ pub struct ConstructView {
     pub sections: Vec<PgrSection>,
 }
 
+/// Everything the 6★ weapon embed shows.
 pub struct PgrWeaponView {
     pub title: String,
     pub url: String,
@@ -55,6 +60,8 @@ pub struct PgrWeaponView {
     pub image: Option<String>,
 }
 
+/// Lists every article in a category, following the paging token. Sub-pages ("X/Y") and
+/// "List of" pages are skipped. `idx` gives each entry its sort key.
 async fn fetch_category(http: &Client, api: &str, category: &str) -> Result<Vec<PgrEntry>> {
     let mut out = Vec::new();
     let mut cmcontinue: Option<String> = None;
@@ -96,6 +103,7 @@ async fn fetch_category(http: &Client, api: &str, category: &str) -> Result<Vec<
     Ok(out)
 }
 
+/// Loads constructs and weapons together. Constructs are required. Weapons are optional.
 pub async fn fetch_index(http: &Client, api: &str) -> Result<PgrIndex> {
     let (cons, weps) = tokio::join!(
         fetch_category(http, api, "Category:Constructs"),
@@ -107,6 +115,8 @@ pub async fn fetch_index(http: &Client, api: &str) -> Result<PgrIndex> {
     })
 }
 
+/// Converts PGR wiki markup to Discord text. Category and weapon icon templates keep their
+/// name, other templates are removed, and table/heading lines are dropped.
 fn clean_wikitext(raw: &str) -> String {
     let comment_re = Regex::new(r"(?s)<!--.*?-->").unwrap();
     let br_re = Regex::new(r"(?i)<br\s*/?>").unwrap();
@@ -138,6 +148,7 @@ fn clean_wikitext(raw: &str) -> String {
         .join("\n")
 }
 
+/// Reads a single-line `| key = value` parameter from the infobox.
 fn extract_param(wikitext: &str, key: &str) -> String {
     let re = Regex::new(&format!(r"(?im)^\s*\|\s*{}\s*=\s*(.+)$", regex::escape(key))).unwrap();
     re.captures(wikitext)
@@ -145,6 +156,8 @@ fn extract_param(wikitext: &str, key: &str) -> String {
         .unwrap_or_default()
 }
 
+/// Like `extract_param`, but the value can run over several lines, up to the next `|` line or
+/// the end of the template.
 fn extract_multiline_param(wikitext: &str, key: &str) -> String {
     let re = Regex::new(&format!(r"(?ims)^\s*\|\s*{}\s*=\s*(.*?)(?:\n\s*\||\n\s*\}}\}}|$)", regex::escape(key))).unwrap();
     re.captures(wikitext)
@@ -164,6 +177,8 @@ fn wiki_url(title: &str) -> String {
     format!("https://punishing-gray-raven.fandom.com/wiki/{encoded}")
 }
 
+/// Fetches a construct's page and pulls its infobox fields and skill sections. Returns None if
+/// the page has no wikitext. At most six sections are kept.
 pub async fn fetch_construct(http: &Client, api: &str, title: &str) -> Result<Option<ConstructView>> {
     let v: Value = http
         .get(api)
@@ -209,6 +224,8 @@ pub async fn fetch_construct(http: &Client, api: &str, title: &str) -> Result<Op
     }
 
     // Extract major skill/combat sections (Signal Orbs, Active Skills, Passive Skills, Core Passive, etc.).
+    // A section runs from its `== Heading ==` line to the next heading. Headings that look like
+    // galleries, trivia or navigation are skipped.
     let sec_re = Regex::new(r"(?m)^==\s*([^=]+?)\s*==").unwrap();
     let matches: Vec<_> = sec_re.find_iter(wikitext).collect();
     for (idx, m) in matches.iter().enumerate() {
@@ -243,6 +260,8 @@ pub async fn fetch_construct(http: &Client, api: &str, title: &str) -> Result<Op
     }))
 }
 
+/// Fetches a 6★ weapon's page: max-level stats, the two passive skills, lore, and weapon type.
+/// Returns None if the page has no wikitext.
 pub async fn fetch_weapon(http: &Client, api: &str, title: &str) -> Result<Option<PgrWeaponView>> {
     let v: Value = http
         .get(api)
@@ -284,7 +303,8 @@ pub async fn fetch_weapon(http: &Client, api: &str, title: &str) -> Result<Optio
     };
     let lore = clean_wikitext(&extract_multiline_param(wikitext, "weaponinfo"));
 
-    // Detect weapon type from [[Category:...]] tags.
+    // Detect weapon type from [[Category:...]] tags. The first category that isn't a generic
+    // "weapon/star/signature" tag is used as the type.
     let cat_re = Regex::new(r"\[\[Category:([^\]|]+)").unwrap();
     let weapon_type = cat_re
         .captures_iter(wikitext)

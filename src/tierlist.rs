@@ -1,6 +1,8 @@
 //! Curated /tier-list embeds pointing to the most reputable tier list for each supported game.
 use serenity::builder::{CreateEmbed, CreateEmbedFooter};
 
+/// One game's tier-list card. `key` is the game id used by /tier-list; the rest is shown
+/// in the embed. `table` is a plain-text code block, and `extra_links` is a Markdown bullet list.
 struct TierListInfo {
     key: &'static str,
     title: &'static str,
@@ -13,6 +15,9 @@ struct TierListInfo {
     extra_links: &'static str,
 }
 
+// The curated list. These are hand-written links and summaries, not fetched data, so they
+// need manual updates when a source moves. Each entry's `key` must match the game id in
+// commands.rs (the test at the bottom checks that every game has one).
 const LISTS: &[TierListInfo] = &[
     TierListInfo {
         key: "fgo",
@@ -225,8 +230,10 @@ const LISTS: &[TierListInfo] = &[
     },
 ];
 
+/// Builds the tier-list embed for `game`. Returns `None` if we have no entry for that game.
 pub fn embed_for(game: &str) -> Option<CreateEmbed> {
     let info = LISTS.iter().find(|t| t.key == game)?;
+    // Body = summary, then the table, then the links section. Title links to the live list.
     Some(
         CreateEmbed::new()
             .title(info.title)

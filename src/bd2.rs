@@ -7,6 +7,8 @@ use std::collections::{HashMap, HashSet};
 
 const STATIC_BASE: &str = "https://static.dotgg.gg/browndust2";
 
+/// One BD2 character in autocomplete. `order` is the newest costume's release date, so
+/// characters with recent costumes sort first.
 pub struct Bd2Entry {
     pub id: String,
     pub name: String,
@@ -28,6 +30,7 @@ impl Searchable for Bd2Entry {
     fn order(&self) -> u64 { self.order }
 }
 
+/// One costume's skill, with its AoE grid already drawn as emoji.
 #[derive(Clone)]
 pub struct CostumeSkill {
     pub costume_name: String,
@@ -38,6 +41,7 @@ pub struct CostumeSkill {
     pub image: Option<String>,
 }
 
+/// Everything the BD2 embed shows for one character.
 #[derive(Clone)]
 pub struct Bd2View {
     pub name: String,
@@ -57,6 +61,7 @@ fn st(v: &Value) -> &str {
     v.as_str().unwrap_or("")
 }
 
+/// Turns a date like "2023-09-14" into 20230914 so dates compare as plain numbers.
 fn date_order(s: &str) -> u64 {
     s.chars()
         .filter(|c| c.is_ascii_digit())
@@ -65,6 +70,7 @@ fn date_order(s: &str) -> u64 {
         .unwrap_or(0)
 }
 
+/// Makes an absolute image URL. Relative paths are placed under the BD2 static host.
 fn image_url(path: &str) -> Option<String> {
     if path.is_empty() {
         None
@@ -75,6 +81,7 @@ fn image_url(path: &str) -> Option<String> {
     }
 }
 
+/// The coloured square used to draw a hit tile, matching the element.
 fn element_tile(elem: &str) -> &'static str {
     match elem.to_lowercase().as_str() {
         "fire" => "🟥",
@@ -86,6 +93,7 @@ fn element_tile(elem: &str) -> &'static str {
     }
 }
 
+/// Arrow for a knockback direction. Unknown directions give an empty string.
 pub fn knockback_arrow(dir: &str) -> &'static str {
     match dir {
         "Back" => "⬆️",
@@ -100,16 +108,20 @@ pub fn knockback_arrow(dir: &str) -> &'static str {
     }
 }
 
+/// Parses a cell label like "2-3" (row 2, column 3) into a (row, column) pair.
 fn parse_cell(s: &str) -> Option<(i32, i32)> {
     let (r, c) = s.split_once('-')?;
     Some((r.parse().ok()?, c.parse().ok()?))
 }
 
+/// Reads the size from a grid label like "5x5" (only the first number is used, since grids are square).
 fn grid_size(grid: &str) -> Option<i32> {
     let (r, _) = grid.split_once('x')?;
     r.parse().ok()
 }
 
+/// Turns a layer's absolute cells into positions relative to its target. This lets a
+/// layer's shape be compared with another layer's shape even when the target moved.
 fn rel_cells(layer: &Value) -> HashSet<(i32, i32)> {
     let target = layer["target"].as_str().and_then(parse_cell).unwrap_or((0, 0));
     layer["cells"]
@@ -141,6 +153,7 @@ fn render_range(range: &Value, fallback_elem: &str, attack_target: &str) -> Stri
         return String::new();
     };
 
+    // "ALL" means the skill hits the whole field; there's no grid to draw.
     let grid = st(&active["grid"]);
     if grid.eq_ignore_ascii_case("ALL") {
         return "🌐 **All targets** (entire grid)".into();
@@ -168,6 +181,8 @@ fn render_range(range: &Value, fallback_elem: &str, attack_target: &str) -> Stri
         .map(|a| a.iter().filter_map(|x| x.as_str().and_then(parse_cell)).collect())
         .unwrap_or_default();
 
+    // Draw the grid one cell at a time. Colour says where the hit comes from:
+    // base tiles use the element colour, potential-only tiles are white, burst-only are orange.
     let mut has_pot_extra = false;
     let mut has_burst_extra = false;
     let mut rows = Vec::with_capacity(n as usize);
@@ -177,6 +192,7 @@ fn render_range(range: &Value, fallback_elem: &str, attack_target: &str) -> Stri
             if active_target == Some((r, c)) {
                 line.push('🎯');
             } else if active_cells.contains(&(r, c)) {
+                // Offset from the target, so we can match it against the base/potential shapes.
                 let rel = active_target.map(|(tr, tc)| (r - tr, c - tc));
                 let in_base = rel.map_or(true, |rc| base_rel.is_empty() || base_rel.contains(&rc));
                 if in_base {
@@ -212,10 +228,12 @@ fn render_range(range: &Value, fallback_elem: &str, attack_target: &str) -> Stri
     format!("{}\n{}", rows.join("\n"), legend.join(" · "))
 }
 
+/// The value at max potential if there is one, otherwise the base value.
 fn best_num(obj: &Value) -> Option<i64> {
     obj["potential"].as_i64().or_else(|| obj["base"].as_i64())
 }
 
+/// Builds one costume's skill entry. Returns None when the costume has no usable skill.
 fn parse_costume(c: &Value, elem: &str, attack_target: &str) -> Option<CostumeSkill> {
     let costume_name = st(&c["name"]).to_string();
     let skills = c["skills"].as_array()?;
@@ -228,6 +246,7 @@ fn parse_costume(c: &Value, elem: &str, attack_target: &str) -> Option<CostumeSk
     let first = levels.first()?;
     let last = levels.last()?;
 
+    // Description: prefer the potential (max) text, falling back to base text.
     let text_obj = &last["text"];
     let has_pot_text = text_obj["potential"].as_str().map_or(false, |s| !s.is_empty());
     let mut desc = text_obj["potential"]
@@ -251,6 +270,7 @@ fn parse_costume(c: &Value, elem: &str, attack_target: &str) -> Option<CostumeSk
         desc.push_str(&format!("\n**Burst{bsp}:** {}", burst_txt.trim()));
     }
 
+    // SP and cooldown: show "start → end" when they change across upgrade levels.
     let sp_start = first["sp"]["base"].as_i64();
     let sp_end = best_num(&last["sp"]);
     let sp_str = match (sp_start, sp_end) {
@@ -270,6 +290,7 @@ fn parse_costume(c: &Value, elem: &str, attack_target: &str) -> Option<CostumeSk
     let mut meta_parts = Vec::new();
     if !sp_str.is_empty() { meta_parts.push(sp_str); }
     if !cd_str.is_empty() { meta_parts.push(cd_str); }
+    // "+5" is the upgrade level; "+ Potential" marks skills that also gain from potential.
     let upg = last["upgrade"].as_i64().unwrap_or(5);
     meta_parts.push(if has_pot_text { format!("+{upg} + Potential") } else { format!("+{upg}") });
 
@@ -283,6 +304,7 @@ fn parse_costume(c: &Value, elem: &str, attack_target: &str) -> Option<CostumeSk
     })
 }
 
+/// Joins characters with their costumes (by character id) and builds the searchable entries.
 fn parse_data(chars: &Value, costumes: &Value) -> Result<Vec<Bd2Entry>> {
     let char_arr = chars.as_array().context("bd2 characters was not a JSON array")?;
     let cost_arr = costumes.as_array().context("bd2 costumes was not a JSON array")?;
@@ -319,6 +341,7 @@ fn parse_data(chars: &Value, costumes: &Value) -> Result<Vec<Bd2Entry>> {
             Some((aname.to_string(), atext.to_string()))
         });
 
+        // Costume order: default first, then oldest release first, then id as a tie-breaker.
         let mut raw_costumes = by_char.remove(id.as_str()).unwrap_or_default();
         raw_costumes.sort_by(|a, b| {
             let da = st(&a["is_default"]) == "1";
@@ -382,6 +405,7 @@ fn parse_data(chars: &Value, costumes: &Value) -> Result<Vec<Bd2Entry>> {
     Ok(out)
 }
 
+/// Downloads characters and costumes together (both must succeed), then builds the list.
 pub async fn fetch_list(http: &Client, base: &str) -> Result<Vec<Bd2Entry>> {
     let chars_fut = async {
         http.get(format!("{base}/cgfw/getgacha?game=browndust2&type=characters"))

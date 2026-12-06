@@ -6,6 +6,8 @@ use serde_json::Value;
 
 const API: &str = "https://api.atlasacademy.io";
 
+/// One row in the servant autocomplete list. The search fields (`haystack`, `words`,
+/// `name_norm`) are precomputed once at load time so each keystroke stays cheap.
 pub struct ServantEntry {
     pub collection_no: u32,
     pub name: String,
@@ -16,11 +18,14 @@ pub struct ServantEntry {
     name_norm: String,
 }
 
+/// Capitalizes the first letter ("saber" -> "Saber"). Empty input gives an empty string.
 pub fn title_case(s: &str) -> String {
     let mut c = s.chars();
     c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
 }
 
+/// Downloads the JP servant list (the English name fields are in it too) and builds the
+/// searchable entries. Entries with collection number 0 are placeholders, so they're skipped.
 pub async fn fetch_list(http: &Client) -> Result<Vec<ServantEntry>> {
     let v: Vec<Value> = http
         .get(format!("{API}/export/JP/basic_servant_lang_en.json"))
@@ -51,10 +56,13 @@ impl Searchable for ServantEntry {
     fn words(&self) -> &[String] { &self.words }
     fn haystack(&self) -> &str { &self.haystack }
     fn name_norm(&self) -> &str { &self.name_norm }
+    // Newer servants have higher collection numbers, so this makes new ones sort first on ties.
     fn order(&self) -> u64 { self.collection_no as u64 }
 }
 
-/// `None` when the region doesn't have this servant (404).
+/// Fetches the full servant record for one region ("NA", "JP", ...).
+/// `None` when the region doesn't have this servant (404), so the caller can fall back.
+/// For JP we ask for English text (`?lang=en`) where Atlas provides it.
 pub async fn fetch_nice(http: &Client, region: &str, collection_no: u32) -> Result<Option<Value>> {
     let lang = if region == "JP" { "?lang=en" } else { "" };
     let r = http.get(format!("{API}/nice/{region}/servant/{collection_no}{lang}")).send().await?;
@@ -64,6 +72,8 @@ pub async fn fetch_nice(http: &Client, region: &str, collection_no: u32) -> Resu
     Ok(Some(r.error_for_status()?.json().await?))
 }
 
+/// One skill or Noble Phantasm, ready to print. `meta` is the small line under the name
+/// (cooldown for skills, card type and rank for NPs).
 pub struct Ability {
     pub name: String,
     pub detail: String,
@@ -71,6 +81,7 @@ pub struct Ability {
     pub meta: String,
 }
 
+/// Everything the /servant embed needs, already pulled out of Atlas's JSON.
 pub struct ServantView {
     pub name: String,
     pub original: String,
@@ -83,11 +94,14 @@ pub struct ServantView {
     pub nps: Vec<Ability>,
 }
 
+/// Reads a JSON string, or "" if it isn't one. Saves writing `unwrap_or` everywhere.
 fn s(v: &Value) -> String {
     v.as_str().unwrap_or("").to_string()
 }
 
 /// For each group key keep the highest-priority entry (= the upgraded version of a skill/NP).
+/// Atlas lists every upgrade level of a skill under the same `num`/`npNum`, so we want only
+/// the newest one. The result is sorted by that key so skills show in slot order.
 fn latest<'a>(arr: &'a [Value], key: &str) -> Vec<&'a Value> {
     let mut best: Vec<&Value> = Vec::new();
     for x in arr {
@@ -102,6 +116,7 @@ fn latest<'a>(arr: &'a [Value], key: &str) -> Vec<&'a Value> {
 }
 
 /// NP type labels are Japanese on JP data; translate the known ones.
+/// ASCII input (already English, e.g. on NA data) is returned as-is.
 fn np_type(t: &str) -> String {
     const MAP: [(&str, &str); 14] = [
         ("対人", "Anti-Unit"), ("対軍", "Anti-Army"), ("対城", "Anti-Fortress"), ("対国", "Anti-Country"),
@@ -116,13 +131,17 @@ fn np_type(t: &str) -> String {
     out.trim_matches('/').to_string()
 }
 
+/// Turns Atlas's raw servant JSON into a `ServantView`. `region` is used for the link back
+/// to the Atlas DB page.
 pub fn view(v: &Value, region: &str) -> ServantView {
     // JP text is Japanese: build English from structured effect data instead.
+    // (`synth` = "synthesize": generate the English from the function data.)
     let synth = region == "JP";
     let skills = latest(v["skills"].as_array().map(|a| a.as_slice()).unwrap_or(&[]), "num")
         .into_iter()
         .map(|k| {
             let cd: Vec<i64> = k["coolDown"].as_array().map(|a| a.iter().filter_map(|x| x.as_i64()).collect()).unwrap_or_default();
+            // Show "Cooldown 7 → 5" when the cooldown drops with upgrades, else a single number.
             let meta = match (cd.first(), cd.last()) {
                 (Some(a), Some(b)) if a != b => format!("Cooldown {a} → {b}"),
                 (Some(a), _) => format!("Cooldown {a}"),
@@ -141,6 +160,8 @@ pub fn view(v: &Value, region: &str) -> ServantView {
         })
         .collect();
 
+    // Portrait: the ascension map is keyed by stage number as a string. Taking the largest key
+    // ("4" > "3" > ...) gives the final-ascension art. Thumb: the stage-1 face icon.
     let asc = &v["extraAssets"]["charaGraph"]["ascension"];
     let portrait = asc.as_object().and_then(|m| m.keys().max().and_then(|k| m[k].as_str().map(String::from)));
     let thumb = v["extraAssets"]["faces"]["ascension"]["1"].as_str().map(String::from);

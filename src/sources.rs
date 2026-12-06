@@ -2,7 +2,9 @@ use anyhow::{anyhow, Context, Result};
 use regex::Regex;
 use reqwest::Client;
 
-/// A thing we poll for a "version" string. A change in that string means an update.
+/// One thing we looked up this tick. `version` is the string we compare against state.json;
+/// a different value from last time means an update. `notes` and `link` are optional extras
+/// that go into the Discord embed.
 pub struct Observation {
     pub game: &'static str,
     pub source: &'static str,
@@ -11,8 +13,13 @@ pub struct Observation {
     pub link: Option<String>,
 }
 
+/// State key and footer label for the Atlas JP version check (also used by fgo_events).
+pub const ATLAS_JP_SOURCE: &str = "Official JP (Atlas Academy)";
+
+/// Sent with every request so site operators can tell who is calling.
 const UA: &str = "chaldea-helper/0.1 (+update-notifier)";
 
+/// Builds the shared HTTP client. A 30s timeout stops a hung site from stalling the poller.
 pub fn client() -> Result<Client> {
     Ok(Client::builder()
         .user_agent(UA)
@@ -43,13 +50,14 @@ pub async fn atlas_jp(http: &Client) -> Result<Observation> {
     Ok(Observation {
         game: "FGO JP",
         notes: None,
-        source: "Official JP (Atlas Academy)",
+        source: ATLAS_JP_SOURCE,
         version: format!("app {app} / data {data}"),
         link: Some("https://apps.atlasacademy.io/db/JP/".into()),
     })
 }
 
 /// Apple's public lookup API: current store version + release notes (works for NIKKE global/NA).
+/// `bundle_id` identifies the app; `country` picks which regional App Store to ask.
 pub async fn nikke_store(http: &Client, bundle_id: &str, country: &str) -> Result<Observation> {
     let v: serde_json::Value = http
         .get("https://itunes.apple.com/lookup")

@@ -6,6 +6,7 @@ use reqwest::Client;
 use serde_json::Value;
 use std::collections::HashMap;
 
+/// One operator in the autocomplete list. `id` is the Arknights internal id (e.g. "char_002_amiya").
 pub struct ArknightsEntry {
     pub id: String,
     pub name: String,
@@ -26,6 +27,7 @@ impl Searchable for ArknightsEntry {
     fn order(&self) -> u64 { self.order }
 }
 
+/// One talent or skill row in the embed.
 pub struct AkSkill {
     pub label: String,
     pub name: String,
@@ -34,6 +36,7 @@ pub struct AkSkill {
     pub meta: String,
 }
 
+/// Everything the /arknights embed shows for one operator.
 pub struct ArknightsView {
     pub name: String,
     pub url: String,
@@ -53,6 +56,7 @@ fn st(v: &Value) -> &str {
     v.as_str().unwrap_or("")
 }
 
+/// Star rating. Data uses either a 0-based number (0 = 1★) or a "TIER_n" string. Capped at 6★.
 fn rarity_num(v: &Value) -> u8 {
     if let Some(n) = v.as_u64() {
         return (n + 1).min(6) as u8;
@@ -68,6 +72,8 @@ fn rarity_num(v: &Value) -> u8 {
     }
 }
 
+/// Maps the game's internal profession codes to the names players use. Returns None for
+/// anything unknown, so those operators are skipped.
 fn class_label(prof: &str) -> Option<&'static str> {
     match prof {
         "PIONEER" => Some("Vanguard"),
@@ -90,6 +96,7 @@ fn position_label(pos: &str) -> &'static str {
     }
 }
 
+/// "bearer_caster" -> "Bearer Caster": splits on '_' and capitalizes each word.
 fn pretty_branch(sub: &str) -> String {
     if sub.is_empty() {
         return String::new();
@@ -107,6 +114,7 @@ fn pretty_branch(sub: &str) -> String {
         .join(" ")
 }
 
+/// How a skill charges its SP. Accepts the named form or the older numeric codes.
 fn sp_type_label(v: &Value) -> &'static str {
     match v.as_str() {
         Some("INCREASE_WITH_TIME") => "Auto Recovery",
@@ -121,6 +129,7 @@ fn sp_type_label(v: &Value) -> &'static str {
     }
 }
 
+/// When a skill activates (passive, manual or auto). Accepts names or numeric codes.
 fn skill_trigger_label(v: &Value) -> &'static str {
     match v.as_str() {
         Some("PASSIVE") => "Passive",
@@ -135,6 +144,8 @@ fn skill_trigger_label(v: &Value) -> &'static str {
     }
 }
 
+/// Turns Arknights description markup into Discord text. The game writes descriptions with
+/// placeholders like `{atk:0%}` (filled from the "blackboard" values) and tags like `<@ba.vup>`.
 struct Cleaner {
     bold_re: Regex,
     tag_re: Regex,
@@ -142,6 +153,7 @@ struct Cleaner {
 }
 
 impl Cleaner {
+    /// Compiles the three regexes. Build once per list, then reuse.
     fn new() -> Self {
         Self {
             bold_re: Regex::new(r"<(?:@ba\.(?:vup|kw|talpu)|\$ba\.[^>]*)>([^<]*)</>").unwrap(),
@@ -150,7 +162,10 @@ impl Cleaner {
         }
     }
 
+    /// Fills in `{placeholders}` from the blackboard values, then converts the tags.
+    /// `bb` maps lowercase keys to numbers. Unknown placeholders are left as they are.
     fn clean(&self, raw: &str, bb: &HashMap<String, f64>) -> String {
+        // The data stores newlines as the two characters backslash-n.
         let s = raw.replace("\\n", "\n");
         let s = self.var_re.replace_all(&s, |caps: &regex::Captures| {
             let neg = &caps[1] == "-";
@@ -158,8 +173,10 @@ impl Cleaner {
             let Some(&raw_val) = bb.get(&key) else {
                 return caps[0].to_string();
             };
+            // `{-key}` means negate. The optional part after ':' is a format hint, e.g. "0%".
             let val = if neg { -raw_val } else { raw_val };
             let fmt = caps.get(3).map(|m| m.as_str()).unwrap_or("");
+            // Percent: the value is a fraction (0.5 = 50%). Otherwise whole numbers print without decimals.
             if fmt.contains('%') {
                 let pct = val * 100.0;
                 if fmt.contains(".0") || fmt.contains(".1") {
@@ -173,12 +190,15 @@ impl Cleaner {
                 format!("{val:.1}")
             }
         });
+        // Highlighted spans become bold, then any remaining tags are removed.
         let s = self.bold_re.replace_all(&s, "**$1**");
         let s = self.tag_re.replace_all(&s, "");
         s.trim().to_string()
     }
 }
 
+/// Converts a skill's "blackboard" list (`[{key, value}, ...]`) into a lookup map. Keys are
+/// lowercased because placeholders in the text are matched case-insensitively.
 fn blackboard_map(arr: &Value) -> HashMap<String, f64> {
     let mut map = HashMap::new();
     if let Some(items) = arr.as_array() {
@@ -194,6 +214,8 @@ fn blackboard_map(arr: &Value) -> HashMap<String, f64> {
     map
 }
 
+/// Stat line at the operator's maximum promotion ("E2 Lv.90" style). The last phase is the
+/// highest promotion, and E-number is that phase's index.
 fn format_stats(c: &Value) -> String {
     let Some(phases) = c["phases"].as_array() else {
         return String::new();
@@ -213,6 +235,7 @@ fn format_stats(c: &Value) -> String {
     format!("E{e_num} Lv.{lv}: **HP {hp}** · **ATK {atk}** · **DEF {def}** · **RES {res}** · **DP {dp}** · **Block {block}**")
 }
 
+/// Removes accents from Latin letters so names can be searched without them (see azurlane.rs).
 fn fold_latin(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
@@ -235,6 +258,8 @@ fn fold_latin(s: &str) -> String {
     out
 }
 
+/// Builds the wiki link for an operator. Spaces become underscores, and other non-URL-safe
+/// bytes are percent-encoded (non-ASCII letters become several %XX bytes).
 fn wiki_url(name: &str) -> String {
     let encoded: String = name
         .replace(' ', "_")
@@ -247,6 +272,8 @@ fn wiki_url(name: &str) -> String {
     format!("https://arknights.wiki.gg/wiki/{encoded}")
 }
 
+/// Builds the operator list from the two game tables. `character_table` holds operators and
+/// `skill_table` holds skill text, which is joined in by skill id.
 fn parse_list(chars_v: &Value, skills_v: &Value, img_base: &str) -> Result<Vec<ArknightsEntry>> {
     let chars_obj = chars_v.as_object().context("arknights character_table was not a JSON object")?;
     let skills_obj = skills_v.as_object().context("arknights skill_table was not a JSON object")?;
@@ -254,6 +281,8 @@ fn parse_list(chars_v: &Value, skills_v: &Value, img_base: &str) -> Result<Vec<A
     let empty_bb = HashMap::new();
     let mut out = Vec::with_capacity(450);
 
+    // Only real playable operators: ids starting "char_", not flagged as unobtainable (event
+    // tokens, enemies, and so on), with a known class and a rarity.
     for (id, c) in chars_obj {
         if !id.starts_with("char_") || c["isNotObtainable"].as_bool().unwrap_or(false) {
             continue;
@@ -280,6 +309,7 @@ fn parse_list(chars_v: &Value, skills_v: &Value, img_base: &str) -> Result<Vec<A
         let stats = format_stats(c);
         let trait_desc = cleaner.clean(st(&c["description"]), &empty_bb);
 
+        // Operators with three or more promotions have a second portrait image ("_2").
         let phases_len = c["phases"].as_array().map(|a| a.len()).unwrap_or(1);
         let portrait_suffix = if phases_len >= 3 { "2" } else { "1" };
         let thumb = format!("{img_base}/avatar/{id}.png");
@@ -312,7 +342,7 @@ fn parse_list(chars_v: &Value, skills_v: &Value, img_base: &str) -> Result<Vec<A
             }
         }
 
-        // Operator Skills (M3 / max level).
+        // Operator Skills (M3 / max level). We always take the last level's text (the M3 version).
         if let Some(op_skills) = c["skills"].as_array() {
             for (idx, sref) in op_skills.iter().enumerate() {
                 let sid = st(&sref["skillId"]);
@@ -366,8 +396,10 @@ fn parse_list(chars_v: &Value, skills_v: &Value, img_base: &str) -> Result<Vec<A
             }
         }
 
+        // Sort key: rarity first, then the numeric part of the id (roughly release order).
         let order = (rarity as u64) * 100_000 + id.split('_').nth(1).and_then(|n| n.parse::<u64>().ok()).unwrap_or(0);
         let folded = fold_latin(&name);
+        // `compact` drops apostrophes and hyphens, so "Amiya's" also matches "amiyas".
         let compact = folded.replace(['\'', '’', '-'], "");
         let text = format!("{name} {folded} {compact} {appellation} {class} {branch} {position} {rarity}star {tags}");
         let view = ArknightsView {
@@ -400,6 +432,7 @@ fn parse_list(chars_v: &Value, skills_v: &Value, img_base: &str) -> Result<Vec<A
     Ok(out)
 }
 
+/// Downloads both game tables in parallel, then builds the operator list.
 pub async fn fetch_list(http: &Client, data_base: &str, img_base: &str) -> Result<Vec<ArknightsEntry>> {
     let chars_fut = async {
         http.get(format!("{data_base}/character_table.json"))

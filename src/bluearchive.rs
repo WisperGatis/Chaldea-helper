@@ -7,6 +7,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 use tracing::warn;
 
+/// One student in autocomplete. `order` is SchaleDB's default sort, so the default list looks like the site.
 pub struct StudentEntry {
     pub id: u64,
     pub name: String,
@@ -28,6 +29,7 @@ impl Searchable for StudentEntry {
     fn order(&self) -> u64 { self.order }
 }
 
+/// One skill slot (EX, basic, enhanced, sub) with its description and cost line.
 #[derive(Clone)]
 pub struct Skill {
     pub label: String,
@@ -37,6 +39,7 @@ pub struct Skill {
     pub meta: String,
 }
 
+/// Everything the /student embed shows. Most text fields are already localized to English.
 #[derive(Clone)]
 pub struct StudentView {
     pub name: String,
@@ -62,6 +65,8 @@ fn st(v: &Value) -> &str {
     v.as_str().unwrap_or("")
 }
 
+/// Looks up a display string in the localization table: `loc[category][key]`.
+/// If there's no translation, the raw key is used instead.
 fn loc_str(loc: &Value, cat: &str, key: &str) -> String {
     loc[cat][key]
         .as_str()
@@ -69,6 +74,7 @@ fn loc_str(loc: &Value, cat: &str, key: &str) -> String {
         .unwrap_or_else(|| key.to_string())
 }
 
+/// Terrain adaptation grade: 0 = D (worst) up to 5 = SS (best).
 fn adapt(v: i64) -> &'static str {
     match v {
         0 => "D",
@@ -81,6 +87,8 @@ fn adapt(v: i64) -> &'static str {
     }
 }
 
+/// Turns SchaleDB skill text (with `<?1>`, `<b:Key>` and similar placeholders) into Discord text.
+/// The regexes are built once and reused for every skill.
 struct Formatter {
     param_re: Regex,
     kb_re: Regex,
@@ -100,6 +108,8 @@ impl Formatter {
         }
     }
 
+    /// Renders one skill's description. Placeholders are replaced in this order: numbers,
+    /// knockback, buff names, then HTML-to-Discord formatting. Finally any leftover tags are removed.
     fn format_desc(&self, skill: &Value, loc: &Value) -> String {
         let mut s = st(&skill["Desc"]).to_string();
 
@@ -136,8 +146,10 @@ impl Formatter {
         }
 
         // Substitute <b:Key>, <d:Key>, <c:Key>, <s:Key> (with optional ='Override').
+        // The letter picks a name table: b = buff, d = debuff, c = crowd control, s = special.
         let buff_names = &loc["BuffName"];
         s = self.buff_re.replace_all(&s, |caps: &regex::Captures| {
+            // An explicit ='Name' in the text wins over the lookup.
             if let Some(override_name) = caps.get(3) {
                 return override_name.as_str().to_string();
             }
@@ -166,6 +178,7 @@ impl Formatter {
     }
 }
 
+/// "Cost 5 → 4" style text from the skill's per-level cost list. Empty if there's no cost.
 fn format_cost(skill: &Value) -> String {
     let costs: Vec<i64> = skill["Cost"]
         .as_array()
@@ -178,6 +191,8 @@ fn format_cost(skill: &Value) -> String {
     }
 }
 
+/// Builds one skill slot. `extra_meta` is an extra note for the meta line (e.g. "Bond Gear T2").
+/// Returns None when the skill is missing or unnamed. Extra skills get appended to the description.
 fn build_skill(fmt: &Formatter, base: &str, label: &str, skill: &Value, loc: &Value, extra_meta: &str) -> Option<Skill> {
     if !skill.is_object() {
         return None;
@@ -221,6 +236,7 @@ fn build_skill(fmt: &Formatter, base: &str, label: &str, skill: &Value, loc: &Va
     Some(Skill { label: label.to_string(), name, desc, icon, meta })
 }
 
+/// SchaleDB sends students either as an object keyed by id or as an array. This handles both.
 fn iter_students(v: &Value) -> Vec<&Value> {
     if let Some(m) = v.as_object() {
         m.values().collect()
@@ -231,7 +247,10 @@ fn iter_students(v: &Value) -> Vec<&Value> {
     }
 }
 
+/// Builds the student list from the English data, adding Japanese names from the JP data
+/// when available (they're used for search only). Students without an id or name are skipped.
 fn parse_students(base: &str, en: &Value, jp: Option<&Value>, loc: &Value) -> Vec<StudentEntry> {
+    // Japanese (name, family name) by student id, for search.
     let jp_map: HashMap<u64, (&str, &str)> = jp
         .map(|j| {
             iter_students(j)
@@ -273,6 +292,8 @@ fn parse_students(base: &str, en: &Value, jp: Option<&Value>, loc: &Value) -> Ve
             adapt(s["IndoorBattleAdaptation"].as_i64().unwrap_or(-1)),
         );
 
+        // Skills, in display order. Gear and weapon variants replace the base skill when present:
+        // a student with a gear version shows "Noir Attack+" instead of the public one.
         let sk = &s["Skills"];
         let mut skills = Vec::new();
         if let Some(ex) = build_skill(&fmt, base, "EX Skill", &sk["Ex"], loc, "") {
@@ -296,6 +317,7 @@ fn parse_students(base: &str, en: &Value, jp: Option<&Value>, loc: &Value) -> Ve
             skills.push(sub);
         }
 
+        // Search text: names, school, club, role and so on, plus SchaleDB's own search tags.
         let tags: Vec<&str> = s["SearchTags"]
             .as_array()
             .map(|a| a.iter().filter_map(|x| x.as_str()).collect())
@@ -342,6 +364,8 @@ fn parse_students(base: &str, en: &Value, jp: Option<&Value>, loc: &Value) -> Ve
     out
 }
 
+/// Downloads the English students, localization table and JP students in parallel.
+/// English and localization are required. JP names are optional (search only), so their failure is logged, not fatal.
 pub async fn fetch_list(http: &Client, base: &str) -> Result<Vec<StudentEntry>> {
     let en_fut = async {
         http.get(format!("{base}/data/en/students.min.json"))

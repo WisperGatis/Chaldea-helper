@@ -8,12 +8,15 @@ use std::{collections::HashMap, sync::LazyLock};
 
 pub const DEFAULT_API: &str = "https://honkaiimpact3.fandom.com/api.php";
 
+/// Battlesuits and weapons for the HI3 commands. Both lists share the `Hi3Entry` type.
 #[derive(Default)]
 pub struct Hi3Index {
     pub battlesuits: Vec<Hi3Entry>,
     pub weapons: Vec<Hi3Entry>,
 }
 
+/// One battlesuit or weapon. `battlesuit` is None for weapons, which have no data
+/// in the Lua table and are looked up by name later.
 #[derive(Clone)]
 pub struct Hi3Entry {
     pub name: String,
@@ -24,6 +27,7 @@ pub struct Hi3Entry {
     order: u64,
 }
 
+/// The fields we read from the wiki's battlesuit data table.
 #[derive(Clone)]
 struct Battlesuit {
     character: String,
@@ -36,6 +40,7 @@ struct Battlesuit {
 }
 
 impl Hi3Entry {
+    /// Autocomplete label. Battlesuits show their character after an em dash ("Name — Character").
     pub fn choice_label(&self) -> String {
         match &self.battlesuit {
             Some(suit) => format!("{} — {}", self.name, suit.character),
@@ -59,6 +64,8 @@ impl Searchable for Hi3Entry {
     }
 }
 
+/// Finds one entry for a typed name. Tries an exact match first, then a normalized match
+/// (ignoring punctuation and case), then the normal fuzzy search.
 pub fn find_entry<'a>(entries: &'a [Hi3Entry], query: &str) -> Option<&'a Hi3Entry> {
     let name = normalize(query);
     if name.is_empty() {
@@ -71,6 +78,7 @@ pub fn find_entry<'a>(entries: &'a [Hi3Entry], query: &str) -> Option<&'a Hi3Ent
         .or_else(|| search(entries, query, 1).into_iter().next())
 }
 
+/// Everything the HI3 embed shows. `fields` is a list of (heading, text) pairs.
 pub struct Hi3View {
     pub title: String,
     pub url: String,
@@ -79,6 +87,8 @@ pub struct Hi3View {
     pub fields: Vec<(String, String)>,
 }
 
+/// Calls the MediaWiki API with JSON output. Wiki-level errors (in the body, not the HTTP
+/// status) are turned into a Rust error.
 async fn query(http: &Client, api: &str, params: &[(&str, &str)]) -> Result<Value> {
     let response: Value = http
         .get(api)
@@ -99,10 +109,13 @@ async fn query(http: &Client, api: &str, params: &[(&str, &str)]) -> Result<Valu
     Ok(response)
 }
 
+/// The current wikitext of a page, if the API returned it.
 fn revision(page: &Value) -> Option<&str> {
     page["revisions"][0]["slots"]["main"]["content"].as_str()
 }
 
+/// Builds a search entry. The searchable text includes the battlesuit's character, rank,
+/// type, damage and weapon, so those words also match.
 fn entry(name: String, battlesuit: Option<Battlesuit>, order: u64) -> Hi3Entry {
     let text = match &battlesuit {
         Some(suit) => format!(
@@ -121,6 +134,8 @@ fn entry(name: String, battlesuit: Option<Battlesuit>, order: u64) -> Hi3Entry {
     }
 }
 
+/// Parses the wiki's `Module:Battlesuit/data` Lua table with regexes. Each record is
+/// `["Name"] = { key = "value", ... }`.
 fn parse_battlesuits(source: &str) -> Result<Vec<Hi3Entry>> {
     // The wiki exposes metadata as a Lua data table. Read the string literals without evaluating Lua.
     static RECORD: LazyLock<Regex> = LazyLock::new(|| {
@@ -152,6 +167,7 @@ fn parse_battlesuits(source: &str) -> Result<Vec<Hi3Entry>> {
         if name.is_empty() || character.is_empty() {
             continue;
         }
+        // Sort key from the version string ("1.2.3" -> 10203), so newer suits sort first.
         let version = get("version_all");
         let mut components = version
             .split('.')
@@ -177,6 +193,7 @@ fn parse_battlesuits(source: &str) -> Result<Vec<Hi3Entry>> {
     Ok(entries)
 }
 
+/// Loads the battlesuit table from the wiki's Lua module page.
 async fn fetch_battlesuits(http: &Client, api: &str) -> Result<Vec<Hi3Entry>> {
     let result = query(
         http,
@@ -194,8 +211,11 @@ async fn fetch_battlesuits(http: &Client, api: &str) -> Result<Vec<Hi3Entry>> {
     )
 }
 
+/// Lists every page in the Weapons category. The list is paged, so we keep following the
+/// continuation token until the wiki stops returning one.
 async fn fetch_weapons(http: &Client, api: &str) -> Result<Vec<Hi3Entry>> {
     let mut entries = Vec::new();
+    // The wiki's paging token is a pair: `cmcontinue` and `continue`. Both are sent back together.
     let mut cursor: Option<(String, String)> = None;
     loop {
         let mut params = vec![
@@ -236,6 +256,7 @@ async fn fetch_weapons(http: &Client, api: &str) -> Result<Vec<Hi3Entry>> {
     Ok(entries)
 }
 
+/// Downloads both lists in parallel. Either failing fails the whole load.
 pub async fn fetch_index(http: &Client, api: &str) -> Result<Hi3Index> {
     let (battlesuits, weapons) =
         tokio::try_join!(fetch_battlesuits(http, api), fetch_weapons(http, api))?;
@@ -245,6 +266,8 @@ pub async fn fetch_index(http: &Client, api: &str) -> Result<Hi3Index> {
     })
 }
 
+/// Strips wiki markup from a value: comments, refs, HTML tags, templates, file links, and
+/// bold/italic quotes. `<br>` becomes a newline, `{{star}}` becomes ★, and `[[link|text]]` keeps the text.
 fn clean(raw: &str) -> String {
     static MARKUP: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
@@ -269,6 +292,8 @@ fn clean(raw: &str) -> String {
         .to_owned()
 }
 
+/// Reads the `| key = value` lines of one template (e.g. `{{Weapon Entry`) into a map. Stops at the
+/// closing `}}` line, so it doesn't pick up fields from the next template.
 fn template_fields<'a>(source: &'a str, template: &str) -> HashMap<&'a str, &'a str> {
     static FIELD: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?m)^[\t ]*\|[\t ]*(\w+)[\t ]*=[\t ]*").unwrap());
@@ -288,12 +313,15 @@ fn template_fields<'a>(source: &'a str, template: &str) -> HashMap<&'a str, &'a 
     fields
 }
 
+/// Adds a skill to the embed only when it has both a name and an effect.
 fn add_skill(fields: &mut Vec<(String, String)>, name: String, effect: String) {
     if !name.is_empty() && !effect.is_empty() {
         fields.push((name, effect));
     }
 }
 
+/// Fills the embed for a battlesuit: a header line, the astral ring (if it has one), the
+/// profile text, and one field per skill from the `Battlesuit Skills` template.
 fn battlesuit_details(view: &mut Hi3View, suit: &Battlesuit, source: &str) {
     let rank = format!("{}-rank", suit.rank);
     let damage = format!("{} DMG", suit.damage);
@@ -337,6 +365,9 @@ fn battlesuit_details(view: &mut Hi3View, suit: &Battlesuit, source: &str) {
     }
 }
 
+/// Fills the embed for a weapon from its `Weapon Entry` template: star rating (showing the
+/// max after upgrades), type, PRI-ARM, stats, and up to four skills. Returns the icon file name
+/// to look up, if there is one.
 fn weapon_details(view: &mut Hi3View, source: &str) -> Option<String> {
     let params = template_fields(source, "{{Weapon Entry");
     let get = |key: &str| clean(params.get(key).copied().unwrap_or(""));
@@ -395,11 +426,15 @@ fn weapon_details(view: &mut Hi3View, source: &str) -> Option<String> {
         .then(|| format!("File:{} ({rarity}) (Icon).png", name.replace(':', " -")))
 }
 
+/// The URL of the first image in an `imageinfo` response, if any.
 fn image_url(file: &Value) -> Option<String> {
     file["imageinfo"][0]["url"].as_str().map(str::to_owned)
 }
 
+/// Fetches the wiki page for one entry and builds its embed. Battlesuits also request their
+/// thumbnail file. Weapons without an image get one in a second request.
 pub async fn fetch_view(http: &Client, api: &str, entry: &Hi3Entry) -> Result<Hi3View> {
+    // Battlesuits ask for the article and its thumbnail together; weapons ask for the article only.
     let titles = match &entry.battlesuit {
         Some(_) => format!(
             "{}|File:{} (Thumbnail).png",
@@ -432,6 +467,7 @@ pub async fn fetch_view(http: &Client, api: &str, entry: &Hi3Entry) -> Result<Hi
         .find(|p| p["ns"].as_u64() == Some(0))
         .context("wiki article is missing")?;
     let source = revision(page).context("wiki article revision is missing")?;
+    // Image: the first image the batch returned, otherwise the page's own thumbnail.
     let mut view = Hi3View {
         title: page["title"]
             .as_str()
@@ -452,6 +488,7 @@ pub async fn fetch_view(http: &Client, api: &str, entry: &Hi3Entry) -> Result<Hi
         Some(suit) => battlesuit_details(&mut view, suit, source),
         None => {
             let icon = weapon_details(&mut view, source);
+            // No image yet: look up the weapon's icon file, if the template named one.
             if view.image.is_none() {
                 if let Some(icon) = icon {
                     if let Ok(result) = query(

@@ -26,6 +26,8 @@ use serenity::all::*;
 use std::sync::{Arc, RwLock};
 use tracing::{info, warn};
 
+/// The gateway event handler. Holds one shared HTTP client, one `Arc<RwLock<..>>` index per game
+/// (filled in by the background refresh tasks in `main.rs`), and the base URL for each game's API.
 pub struct Handler {
     pub http: reqwest::Client,
     pub servants: Arc<RwLock<Vec<ServantEntry>>>,
@@ -66,6 +68,8 @@ pub struct Handler {
 
 #[async_trait]
 impl EventHandler for Handler {
+    /// Runs once the gateway connects. Builds every slash command and registers them globally.
+    /// Each game command takes one `name` option with autocomplete. `/weapon` has one subcommand per game.
     async fn ready(&self, ctx: Context, ready: Ready) {
         info!("gateway connected as {}", ready.user.name);
         let cmd = CreateCommand::new("servant")
@@ -211,6 +215,7 @@ impl EventHandler for Handler {
                     .required(true)
                     .set_autocomplete(true),
             );
+        // `/weapon` groups all the weapon-like lookups under one command. Each game is a subcommand.
         let weapon_cmd = CreateCommand::new("weapon")
             .description("Show a weapon, Light Cone, W-Engine, Arc, E.G.O, Psychube, Artifact or Support Card")
             .add_option(
@@ -333,6 +338,7 @@ impl EventHandler for Handler {
                             .set_autocomplete(true),
                     ),
             );
+        // The game choices are fixed here. The `game` value is passed to `tierlist::embed_for`.
         let tierlist_cmd = CreateCommand::new("tier-list")
             .description("Link and overview of the most reputable tier list for a supported gacha")
             .add_option(
@@ -358,6 +364,7 @@ impl EventHandler for Handler {
                     .add_string_choice("Epic Seven (E7)", "e7")
                     .add_string_choice("Granblue Fantasy (GBF)", "gbf"),
             );
+        // Registers the whole list at once. Failure is logged, and the bot keeps running.
         match Command::set_global_commands(
             &ctx.http,
             vec![
@@ -376,9 +383,13 @@ impl EventHandler for Handler {
         }
     }
 
+    /// Handles two kinds of interaction. Autocomplete requests fill the dropdown as the user types. Command
+    /// requests run the lookup and reply. Anything else is ignored.
     async fn interaction_create(&self, ctx: Context, i: Interaction) {
         match i {
             Interaction::Autocomplete(ac) => {
+                // Each game's dropdown runs its own search on its index. The value sent back is the id
+                // the matching command looks up later. Discord allows at most 25 choices.
                 let q = ac.data.autocomplete().map(|a| a.value.to_string()).unwrap_or_default();
                 let choices: Vec<(String, String)> = match ac.data.name.as_str() {
                     "nikke" => {
@@ -529,6 +540,8 @@ impl EventHandler for Handler {
                             .collect()
                     }
                     "gbf" => {
+                        // GBF searches the live API once the user has typed 2+ characters. Before that,
+                        // the first 25 cached entries are shown.
                         let trimmed = q.trim();
                         if trimmed.chars().count() >= 2 {
                             gbf::search_characters(&self.http, &self.gbf_api, trimmed)
@@ -548,6 +561,7 @@ impl EventHandler for Handler {
                         }
                     }
                     "weapon" => {
+                        // The subcommand the user picked decides which list to search.
                         let sub = ac.data.options.first().map(|o| o.name.as_str()).unwrap_or("");
                         match sub {
                             "wuwa" => {
@@ -677,6 +691,7 @@ impl EventHandler for Handler {
                             _ => Vec::new(),
                         }
                     }
+                    // Anything not matched above is `/servant`.
                     _ => {
                         let list = self.servants.read().unwrap();
                         search(&list, &q, 25)
@@ -685,6 +700,7 @@ impl EventHandler for Handler {
                             .collect()
                     }
                 };
+                // Discord rejects choice names longer than 100 characters, so cut them down here.
                 let mut resp = CreateAutocompleteResponse::new();
                 for (n, v) in choices {
                     resp = resp.add_string_choice(n.chars().take(100).collect::<String>(), v);
@@ -693,7 +709,9 @@ impl EventHandler for Handler {
                     warn!("autocomplete failed: {e:#}");
                 }
             }
+            // Slash commands. Only the names in this list are handled here.
             Interaction::Command(cmd) if matches!(cmd.data.name.as_str(), "servant" | "nikke" | "student" | "agent" | "bd2" | "genshin" | "hi3" | "hsr" | "resonator" | "arknights" | "endfield" | "azurlane" | "nte" | "limbus" | "r1999" | "ptn" | "pgr" | "uma" | "gfl2" | "e7" | "gbf" | "weapon" | "tier-list") => {
+                // Pull out the subcommand name (only `/weapon` uses one) and the text the user typed.
                 let resolved = cmd.data.options();
                 let (subcmd, arg) = match resolved.first() {
                     Some(ResolvedOption { name, value: ResolvedValue::SubCommand(sub_opts), .. }) => {
@@ -717,9 +735,12 @@ impl EventHandler for Handler {
                         (None, a)
                     }
                 };
+                // Discord only gives 3 seconds for a first reply. Lookups can take longer, so we
+                // acknowledge now ("thinking...") and fill in the result with `edit_response`.
                 if cmd.defer(&ctx.http).await.is_err() {
                     return;
                 }
+                // Dispatch to the lookup for this command. Each returns the embeds, or a message for the user.
                 let res = match cmd.data.name.as_str() {
                     "nikke" => self.nikke(&arg).await,
                     "student" => self.student(&arg),
@@ -765,6 +786,7 @@ impl EventHandler for Handler {
                     },
                     _ => self.servant(&arg).await,
                 };
+                // Success shows the embeds. Failure shows the plain-text message instead.
                 let edit = match res {
                     Ok(embeds) => EditInteractionResponse::new().embeds(embeds),
                     Err(msg) => EditInteractionResponse::new().content(msg),
@@ -778,7 +800,12 @@ impl EventHandler for Handler {
     }
 }
 
+/// Per-game lookups. Each one follows the same pattern. Read the index under its lock and find the
+/// entry (exact id or name first, then fuzzy search). Copy out what's needed and drop the lock.
+/// Then do the network fetch with no lock held, because a std `RwLock` guard can't be held across `.await`.
+/// Failures return a short message for the user and log details with `warn!`.
 impl Handler {
+    /// HI3 battlesuit or weapon lookup. `weapon` picks which list to search.
     async fn hi3_lookup(&self, arg: &str, weapon: bool) -> Result<Vec<CreateEmbed>, String> {
         let kind = if weapon { "weapon" } else { "battlesuit" };
         let entry = {
@@ -799,6 +826,7 @@ impl Handler {
         }
     }
 
+    /// GFL2 T-Doll lookup. An exact name match wins, otherwise the best fuzzy match is used.
     async fn gfl2_doll(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
         let entry = {
             let idx = self.gfl2.read().unwrap();
@@ -823,6 +851,7 @@ impl Handler {
         }
     }
 
+    /// GFL2 weapon lookup. The weapon view is built from the cached index, so no network call is made.
     fn gfl2_weapon(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
         let idx = self.gfl2.read().unwrap();
         if idx.weapons.is_empty() {
@@ -839,6 +868,7 @@ impl Handler {
         }
     }
 
+    /// Epic Seven hero lookup. Matches the slug or the name exactly first, then fuzzy search.
     async fn e7_hero(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
         let entry = {
             let idx = self.e7.read().unwrap();
@@ -863,6 +893,7 @@ impl Handler {
         }
     }
 
+    /// Epic Seven artifact lookup. Same matching as heroes: slug or name first, then fuzzy search.
     async fn e7_artifact(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
         let entry = {
             let idx = self.e7.read().unwrap();
@@ -887,6 +918,8 @@ impl Handler {
         }
     }
 
+    /// GBF character lookup. A long all-digit input is taken as a granblue id. Anything else is searched
+    /// on the API, and the top hit is used.
     async fn gbf_char(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
         let trimmed = arg.trim();
         let gid = if trimmed.chars().all(|c| c.is_ascii_digit()) && trimmed.len() >= 8 {
@@ -912,6 +945,7 @@ impl Handler {
         }
     }
 
+    /// GBF weapon lookup. Same as `gbf_char`: an id is used directly, otherwise the top search hit is used.
     async fn gbf_weapon(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
         let trimmed = arg.trim();
         let gid = if trimmed.chars().all(|c| c.is_ascii_digit()) && trimmed.len() >= 8 {
@@ -937,6 +971,7 @@ impl Handler {
         }
     }
 
+    /// Limbus Identity lookup. The index only holds page titles, so the page is fetched after the match.
     async fn limbus_id(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
         let title = {
             let idx = self.limbus.read().unwrap();
@@ -962,6 +997,7 @@ impl Handler {
         }
     }
 
+    /// Limbus E.G.O lookup. Same flow as identities, using the E.G.O list.
     async fn limbus_ego(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
         let title = {
             let idx = self.limbus.read().unwrap();
@@ -987,6 +1023,8 @@ impl Handler {
         }
     }
 
+    /// Path to Nowhere Sinner lookup. Fetches the stats page and the portrait at the same time. The portrait
+    /// is optional, so a missing one just leaves the image off.
     async fn ptn_char(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
         let title = {
             let list = self.ptn.read().unwrap();
@@ -1014,6 +1052,7 @@ impl Handler {
         Ok(vec![embed])
     }
 
+    /// Reverse: 1999 Arcanist lookup. Uses the matched page title for the wiki fetch.
     async fn r1999_char(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
         let title = {
             let idx = self.r1999.read().unwrap();
@@ -1039,6 +1078,7 @@ impl Handler {
         }
     }
 
+    /// Reverse: 1999 Psychube lookup. Same flow as Arcanists, using the Psychube list.
     async fn r1999_psychube(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
         let title = {
             let idx = self.r1999.read().unwrap();
@@ -1064,6 +1104,7 @@ impl Handler {
         }
     }
 
+    /// PGR Construct lookup, using the matched page title.
     async fn pgr_char(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
         let title = {
             let idx = self.pgr.read().unwrap();
@@ -1089,6 +1130,7 @@ impl Handler {
         }
     }
 
+    /// PGR 6★ weapon lookup, using the matched page title.
     async fn pgr_weapon(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
         let title = {
             let idx = self.pgr.read().unwrap();
@@ -1114,6 +1156,7 @@ impl Handler {
         }
     }
 
+    /// Umamusume character lookup. Reads the view that was built when the index loaded, so no network call.
     fn uma_char(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
         let idx = self.uma.read().unwrap();
         if idx.chars.is_empty() {
@@ -1130,6 +1173,7 @@ impl Handler {
         }
     }
 
+    /// Umamusume Support Card lookup. Also served from the cached view, with no network call.
     fn uma_support(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
         let idx = self.uma.read().unwrap();
         if idx.supports.is_empty() {
@@ -1145,6 +1189,7 @@ impl Handler {
             None => Err(format!("No Umamusume Support Card found for `{arg}` (≧﹏≦)")),
         }
     }
+    /// NTE character lookup. The index read is scoped in its own block so the lock is released before the fetch.
     async fn nte(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
         let (version, id, jp_name) = {
             let idx = self.nte.read().unwrap();
@@ -1171,6 +1216,7 @@ impl Handler {
         }
     }
 
+    /// NTE Arc lookup. Same lock-then-fetch pattern as `nte`.
     async fn nte_weapon(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
         let (version, id, jp_name) = {
             let idx = self.nte.read().unwrap();
@@ -1196,6 +1242,7 @@ impl Handler {
             }
         }
     }
+    /// Azur Lane shipgirl lookup. Served from the cached view, with no network call.
     fn azurlane(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
         let idx = self.azurlane.read().unwrap();
         if idx.ships.is_empty() {
@@ -1212,6 +1259,7 @@ impl Handler {
         }
     }
 
+    /// Azur Lane equipment lookup. Served from the cached view.
     fn azurlane_equip(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
         let idx = self.azurlane.read().unwrap();
         if idx.equips.is_empty() {
@@ -1227,6 +1275,7 @@ impl Handler {
             None => Err(format!("No Azur Lane equipment found for `{arg}` (≧﹏≦)")),
         }
     }
+    /// Arknights operator lookup. Served from the cached view.
     fn arknights(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
         let list = self.arknights.read().unwrap();
         if list.is_empty() {
@@ -1242,6 +1291,7 @@ impl Handler {
         }
     }
 
+    /// Arknights: Endfield operator lookup. Served from the cached view.
     fn endfield(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
         let idx = self.endfield.read().unwrap();
         if idx.chars.is_empty() {
@@ -1258,6 +1308,7 @@ impl Handler {
         }
     }
 
+    /// Arknights: Endfield weapon lookup. Served from the cached view.
     fn endfield_weapon(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
         let idx = self.endfield.read().unwrap();
         if idx.weapons.is_empty() {
@@ -1273,6 +1324,7 @@ impl Handler {
             None => Err(format!("No Arknights: Endfield weapon found for `{arg}` (≧﹏≦)")),
         }
     }
+    /// Wuthering Waves weapon lookup. Fetches the weapon's detail page after the match.
     async fn wuwa_weapon(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
         let (version, id, jp_name) = {
             let idx = self.wuwa.read().unwrap();
@@ -1299,6 +1351,7 @@ impl Handler {
         }
     }
 
+    /// Genshin weapon lookup. Fetches the weapon's detail page after the match.
     async fn genshin_weapon(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
         let (version, id, jp_name) = {
             let idx = self.genshin.read().unwrap();
@@ -1325,6 +1378,7 @@ impl Handler {
         }
     }
 
+    /// HSR Light Cone lookup. Fetches the detail page after the match.
     async fn hsr_lightcone(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
         let (version, id, jp_name) = {
             let idx = self.hsr.read().unwrap();
@@ -1351,6 +1405,8 @@ impl Handler {
         }
     }
 
+    /// ZZZ W-Engine lookup. A numeric input is treated as an id. Anything else is a name search. The noun
+    /// map is copied out, because the fetch needs it to fill in `<Term>` names.
     async fn zzz_wengine(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
         let (version, id, jp_name, nouns) = {
             let idx = self.zzz.read().unwrap();
@@ -1376,6 +1432,7 @@ impl Handler {
         }
     }
 
+    /// Wuthering Waves Resonator lookup. Fetches the detail page after the match.
     async fn wuwa(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
         let (version, id, jp_name) = {
             let idx = self.wuwa.read().unwrap();
@@ -1402,6 +1459,7 @@ impl Handler {
         }
     }
 
+    /// Genshin character lookup. Fetches the detail page after the match.
     async fn genshin(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
         let (version, id, jp_name) = {
             let idx = self.genshin.read().unwrap();
@@ -1428,6 +1486,7 @@ impl Handler {
         }
     }
 
+    /// HSR character lookup. Fetches the detail page after the match.
     async fn hsr(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
         let (version, id, jp_name) = {
             let idx = self.hsr.read().unwrap();
@@ -1454,6 +1513,7 @@ impl Handler {
         }
     }
 
+    /// Brown Dust 2 lookup. Served from the cached view.
     fn bd2(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
         let list = self.bd2.read().unwrap();
         if list.is_empty() {
@@ -1469,6 +1529,7 @@ impl Handler {
         }
     }
 
+    /// ZZZ agent lookup. Numeric input is an id, anything else is a name search. Fetches the detail page after the match.
     async fn agent(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
         let (version, id, jp_name, nouns) = {
             let idx = self.zzz.read().unwrap();
@@ -1494,6 +1555,7 @@ impl Handler {
         }
     }
 
+    /// Blue Archive student lookup. Numeric input is an id, anything else is a name search. Served from the cached view.
     fn student(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
         let list = self.students.read().unwrap();
         if list.is_empty() {
@@ -1509,6 +1571,7 @@ impl Handler {
         }
     }
 
+    /// NIKKE lookup. Resolves the input to an id first. Then the detail is fetched from the nikke API.
     async fn nikke(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
         let id = match arg.parse::<u64>() {
             Ok(n) => n,
@@ -1530,6 +1593,7 @@ impl Handler {
         }
     }
 
+    /// Servant lookup. Numeric input is a collection number, anything else is a name search.
     async fn servant(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
         let no = match arg.parse::<u32>() {
             Ok(n) => n,
@@ -1564,6 +1628,8 @@ impl Handler {
     }
 }
 
+/// Builds the Servant reply: one main embed (portrait, class, stars), then one embed per skill and NP.
+/// `note` goes in the footer to say which server the text came from. Discord caps a reply at 10 embeds.
 fn embeds(v: &ServantView, note: &str) -> Vec<CreateEmbed> {
     let colour = match v.rarity { 5 => 0xE5B93C, 4 => 0xC0C0C8, 3 => 0xB87333, _ => 0x808080 };
     let stars = "★".repeat(v.rarity as usize);
@@ -1590,6 +1656,8 @@ fn embeds(v: &ServantView, note: &str) -> Vec<CreateEmbed> {
     out
 }
 
+/// Builds the HI3 embed. Field texts are cut down with `budget_lengths` so the whole embed stays
+/// under Discord's 6,000-character total.
 fn hi3_embed(view: &Hi3View) -> CreateEmbed {
     let title = trunc(&view.title, 255);
     let summary = trunc(&view.summary, 900);
@@ -1618,6 +1686,8 @@ fn hi3_embed(view: &Hi3View) -> CreateEmbed {
     embed
 }
 
+/// Cuts a string to `n` characters and adds "…" if it was longer. Counts characters, not bytes, so
+/// it never splits a multi-byte character. The result can be one character over `n` because of the ellipsis.
 fn trunc(s: &str, n: usize) -> String {
     if s.chars().count() <= n { s.to_string() } else { s.chars().take(n).collect::<String>() + "…" }
 }
@@ -1652,6 +1722,7 @@ fn budget_lengths(lens: &[usize], total: usize) -> Vec<usize> {
     caps
 }
 
+/// NIKKE reply: one main embed with the class, burst, rarity and element, then one embed per skill.
 fn nikke_embeds(v: &NikkeView) -> Vec<CreateEmbed> {
     let colour = match v.rarity.as_str() { "SSR" => 0xE5B93C, "SR" => 0xA060D0, _ => 0x5090E0 };
     let mut main = CreateEmbed::new()
@@ -1677,6 +1748,7 @@ fn nikke_embeds(v: &NikkeView) -> Vec<CreateEmbed> {
     out
 }
 
+/// Blue Archive reply. The colour follows the bullet type. The main embed has the portrait, then one embed per skill.
 fn student_embeds(v: &StudentView) -> Vec<CreateEmbed> {
     let colour = match v.bullet_raw.as_str() {
         "Explosion" => 0xA70C19,
@@ -1716,6 +1788,7 @@ fn student_embeds(v: &StudentView) -> Vec<CreateEmbed> {
     out
 }
 
+/// ZZZ agent reply. The colour follows the element. Each skill block gets its own embed.
 fn agent_embeds(v: &AgentView) -> Vec<CreateEmbed> {
     let colour = match v.element_id {
         200 => 0xF0D12B, // Physical
@@ -1767,6 +1840,8 @@ fn agent_embeds(v: &AgentView) -> Vec<CreateEmbed> {
     out
 }
 
+/// Brown Dust 2 reply. The main embed has stars, element, target and knockback. Each costume gets an embed
+/// with its skill, AoE range grid and metadata. The text budget leaves room for the grids.
 fn bd2_embeds(v: &Bd2View) -> Vec<CreateEmbed> {
     let colour = match v.element.to_lowercase().as_str() {
         "fire" => 0xE84C3D,
@@ -1831,6 +1906,7 @@ fn bd2_embeds(v: &Bd2View) -> Vec<CreateEmbed> {
     out
 }
 
+/// Genshin character reply. The colour follows the element. Each talent or passive gets its own embed.
 fn genshin_embeds(v: &GenshinView) -> Vec<CreateEmbed> {
     let colour = match v.element.as_str() {
         "Pyro" => 0xEF7938,
@@ -1881,6 +1957,8 @@ fn genshin_embeds(v: &GenshinView) -> Vec<CreateEmbed> {
     out
 }
 
+/// HSR character reply. The colour follows the element. Each skill gets its own embed. The footer
+/// notes the fixed levels the numbers are read at.
 fn hsr_embeds(v: &HsrView) -> Vec<CreateEmbed> {
     let colour = match v.element {
         "Physical" => 0xC0C0C8,
@@ -1934,6 +2012,7 @@ fn hsr_embeds(v: &HsrView) -> Vec<CreateEmbed> {
     out
 }
 
+/// Resonator reply. The colour follows the element. Each skill gets its own embed.
 fn wuwa_embeds(v: &WuwaView) -> Vec<CreateEmbed> {
     let colour = match v.element {
         "Glacio" => 0x41AEFB,
@@ -1982,6 +2061,7 @@ fn wuwa_embeds(v: &WuwaView) -> Vec<CreateEmbed> {
     out
 }
 
+/// Shared embed colour for a 1–5 rarity (gold for 5, purple for 4, blue for 3, and so on).
 fn rarity_colour(rarity: u8) -> u32 {
     match rarity {
         5 => 0xE5B93C,
@@ -1992,6 +2072,7 @@ fn rarity_colour(rarity: u8) -> u32 {
     }
 }
 
+/// Resonator weapon reply: stars and type, max-level stats, the passive (R1 → R5), and lore.
 fn wuwa_weapon_embeds(v: &WeaponView) -> Vec<CreateEmbed> {
     let colour = rarity_colour(v.rarity);
     let stars = "★".repeat(v.rarity as usize);
@@ -2024,6 +2105,7 @@ fn wuwa_weapon_embeds(v: &WeaponView) -> Vec<CreateEmbed> {
     vec![main]
 }
 
+/// Genshin weapon reply: stars and type, stats, the refinement passive, and lore.
 fn genshin_weapon_embeds(v: &GenshinWeaponView) -> Vec<CreateEmbed> {
     let colour = rarity_colour(v.rarity);
     let stars = "★".repeat(v.rarity as usize);
@@ -2056,6 +2138,7 @@ fn genshin_weapon_embeds(v: &GenshinWeaponView) -> Vec<CreateEmbed> {
     vec![main]
 }
 
+/// Light Cone reply: stars and path, stats, the superimposition passive (S1 → S5), and lore.
 fn hsr_lightcone_embeds(v: &LightConeView) -> Vec<CreateEmbed> {
     let colour = rarity_colour(v.rarity);
     let stars = "★".repeat(v.rarity as usize);
@@ -2088,6 +2171,7 @@ fn hsr_lightcone_embeds(v: &LightConeView) -> Vec<CreateEmbed> {
     vec![main]
 }
 
+/// W-Engine reply. The colour follows the rank. The talent shows U1 and U5 side by side when they differ.
 fn zzz_wengine_embeds(v: &WEngineView) -> Vec<CreateEmbed> {
     let colour = match v.rank {
         "S" => 0xE5B93C,
@@ -2128,6 +2212,7 @@ fn zzz_wengine_embeds(v: &WEngineView) -> Vec<CreateEmbed> {
     vec![main]
 }
 
+/// Arknights reply: stars, class, branch and position, stats, tags and trait. Each skill gets its own embed.
 fn arknights_embeds(v: &ArknightsView) -> Vec<CreateEmbed> {
     let colour = match v.rarity {
         6 => 0xFF7100,
@@ -2178,6 +2263,7 @@ fn arknights_embeds(v: &ArknightsView) -> Vec<CreateEmbed> {
     out
 }
 
+/// Endfield operator reply. The colour follows the element. Each skill gets its own embed.
 fn endfield_char_embeds(v: &EndfieldCharView) -> Vec<CreateEmbed> {
     let colour = match v.element.to_lowercase().as_str() {
         "heat" | "fire" => 0xF05A28,
@@ -2223,6 +2309,7 @@ fn endfield_char_embeds(v: &EndfieldCharView) -> Vec<CreateEmbed> {
     out
 }
 
+/// Endfield weapon reply: stars and type, stats, all skills joined into one block, and lore.
 fn endfield_weapon_embeds(v: &EndfieldWeaponView) -> Vec<CreateEmbed> {
     let colour = match v.rarity {
         6 => 0xFF7100,
@@ -2256,6 +2343,7 @@ fn endfield_weapon_embeds(v: &EndfieldWeaponView) -> Vec<CreateEmbed> {
     vec![main]
 }
 
+/// Azur Lane colour from its rarity name ("Super Rare", "Elite" and so on).
 fn azurlane_rarity_colour(r: &str) -> u32 {
     match r {
         "Ultra Rare" | "Decisive" => 0xFF6EC7,
@@ -2266,6 +2354,7 @@ fn azurlane_rarity_colour(r: &str) -> u32 {
     }
 }
 
+/// Azur Lane shipgirl reply: rarity, hull, faction, stats and slots. Each skill gets its own embed.
 fn azurlane_ship_embeds(v: &ShipView) -> Vec<CreateEmbed> {
     let colour = azurlane_rarity_colour(&v.rarity);
     let title = match &v.jp_name {
@@ -2309,6 +2398,7 @@ fn azurlane_ship_embeds(v: &ShipView) -> Vec<CreateEmbed> {
     out
 }
 
+/// Azur Lane equipment reply: stars, rarity, category and faction, then the stats and notes.
 fn azurlane_equip_embeds(v: &EquipView) -> Vec<CreateEmbed> {
     let colour = azurlane_rarity_colour(&v.rarity);
     let title = match &v.jp_name {
@@ -2345,6 +2435,7 @@ fn azurlane_equip_embeds(v: &EquipView) -> Vec<CreateEmbed> {
     vec![main]
 }
 
+/// NTE character reply. The colour follows the element. Each ability gets its own embed.
 fn nte_embeds(v: &NteView) -> Vec<CreateEmbed> {
     let colour = match v.element.to_lowercase().as_str() {
         "incantation" => 0xB46BFF,
@@ -2398,6 +2489,7 @@ fn nte_embeds(v: &NteView) -> Vec<CreateEmbed> {
     out
 }
 
+/// NTE Arc reply: stars and type, stats, the effect (Lv.1 → Lv.5), and lore.
 fn nte_weapon_embeds(v: &NteWeaponView) -> Vec<CreateEmbed> {
     let colour = rarity_colour(v.rarity);
     let stars = "★".repeat(v.rarity as usize);
@@ -2435,6 +2527,7 @@ fn nte_weapon_embeds(v: &NteWeaponView) -> Vec<CreateEmbed> {
     vec![main]
 }
 
+/// Limbus Identity reply. The rarity is shown as a row of zeros. Each skill gets its own embed.
 fn limbus_id_embeds(v: &IdentityView) -> Vec<CreateEmbed> {
     let colour = match v.rarity {
         3 => 0xE5B93C,
@@ -2487,6 +2580,7 @@ fn limbus_id_embeds(v: &IdentityView) -> Vec<CreateEmbed> {
     out
 }
 
+/// Limbus E.G.O reply. The colour follows the risk level. Costs and resistances are listed before the skills.
 fn limbus_ego_embeds(v: &EgoView) -> Vec<CreateEmbed> {
     let colour = match v.risk.to_uppercase().as_str() {
         "ALEPH" => 0xD90429,
@@ -2533,6 +2627,7 @@ fn limbus_ego_embeds(v: &EgoView) -> Vec<CreateEmbed> {
     out
 }
 
+/// Reverse: 1999 Arcanist reply. The colour follows the afflatus. Each section (insight, skill, ultimate) gets its own embed.
 fn r1999_arcanist_embeds(v: &ArcanistView) -> Vec<CreateEmbed> {
     let colour = match v.afflatus.to_lowercase().as_str() {
         "beast" => 0xE76F51,
@@ -2582,6 +2677,8 @@ fn r1999_arcanist_embeds(v: &ArcanistView) -> Vec<CreateEmbed> {
     out
 }
 
+/// Psychube reply: stats, special stat, and amplification. Lv.1 and Lv.5 are shown separately
+/// only when they differ.
 fn r1999_psychube_embeds(v: &PsychubeView) -> Vec<CreateEmbed> {
     let colour = match v.rarity {
         6 => 0xFF7100,
@@ -2622,6 +2719,7 @@ fn r1999_psychube_embeds(v: &PsychubeView) -> Vec<CreateEmbed> {
     vec![main]
 }
 
+/// PGR Construct reply. The colour is picked from the element text. Each section gets its own embed.
 fn pgr_construct_embeds(v: &ConstructView) -> Vec<CreateEmbed> {
     let el = v.element.to_lowercase();
     let colour = if el.contains("fire") {
@@ -2678,6 +2776,7 @@ fn pgr_construct_embeds(v: &ConstructView) -> Vec<CreateEmbed> {
     out
 }
 
+/// PGR weapon reply: stars and type, max-level stats, the passive skills, and lore.
 fn pgr_weapon_embeds(v: &PgrWeaponView) -> Vec<CreateEmbed> {
     let colour = match v.rarity {
         6 => 0xFF7100,
@@ -2705,6 +2804,7 @@ fn pgr_weapon_embeds(v: &PgrWeaponView) -> Vec<CreateEmbed> {
     vec![main]
 }
 
+/// Umamusume character reply: catchphrase, voice actor, profile numbers, bio, and real-life racing record.
 fn uma_char_embeds(v: &UmaCharView) -> Vec<CreateEmbed> {
     let mut lines = Vec::new();
     if !v.catchphrase.is_empty() {
@@ -2738,6 +2838,7 @@ fn uma_char_embeds(v: &UmaCharView) -> Vec<CreateEmbed> {
     vec![main]
 }
 
+/// Umamusume Support Card reply: rarity and type, where it's obtained, event skills, and hint skills.
 fn uma_support_embeds(v: &UmaSupportView) -> Vec<CreateEmbed> {
     let colour = match v.rarity {
         "SSR" => 0xFF6EC7,
@@ -2767,6 +2868,8 @@ fn uma_support_embeds(v: &UmaSupportView) -> Vec<CreateEmbed> {
     vec![main]
 }
 
+/// GFL2 T-Doll reply: a main embed with class, stats and signature weapon, then a second embed with all
+/// skills as fields. Skill text is trimmed to fit the field limits.
 fn gfl2_doll_embeds(v: &Gfl2DollView) -> Vec<CreateEmbed> {
     let rarity = if v.elite { "★★★★★ Elite" } else { "★★★★ Standard" };
     let mut lines = vec![format!("**{rarity}** · {} · {}", v.class, v.weapon_type)];
@@ -2815,6 +2918,7 @@ fn gfl2_doll_embeds(v: &Gfl2DollView) -> Vec<CreateEmbed> {
     embeds
 }
 
+/// GFL2 weapon reply: rarity and class, ATK and substat, the signature owner, trait, and effect.
 fn gfl2_weapon_embeds(v: &Gfl2WeaponView) -> Vec<CreateEmbed> {
     let rarity = if v.elite { "★★★★★ Elite" } else { "★★★★ Standard" };
     let mut lines = vec![format!("**{rarity}** · {}", v.class)];
@@ -2848,6 +2952,8 @@ fn gfl2_weapon_embeds(v: &Gfl2WeaponView) -> Vec<CreateEmbed> {
     vec![main]
 }
 
+/// Epic Seven hero reply: a main embed with stats, then a second embed with skills S1 onward. Soulburn
+/// text is shown under its skill when there is one.
 fn e7_hero_embeds(v: &E7HeroView) -> Vec<CreateEmbed> {
     let stars = "★".repeat(v.rarity as usize);
     let mut lines = vec![format!("**{stars}** · {} · {} · {}", v.attribute, v.role, v.zodiac)];
@@ -2886,6 +2992,7 @@ fn e7_hero_embeds(v: &E7HeroView) -> Vec<CreateEmbed> {
     embeds
 }
 
+/// Epic Seven artifact reply: stars and role, max-level stats, and the max-level effect.
 fn e7_artifact_embeds(v: &E7ArtifactView) -> Vec<CreateEmbed> {
     let stars = "★".repeat(v.rarity as usize);
     let mut lines = vec![format!("**{stars}** · {}", v.role)];
@@ -2905,6 +3012,8 @@ fn e7_artifact_embeds(v: &E7ArtifactView) -> Vec<CreateEmbed> {
     vec![main]
 }
 
+/// GBF character reply: a main embed with the portrait, rarity, element and stats, then a second embed
+/// with up to 10 skills as fields.
 fn gbf_char_embeds(v: &GbfCharView) -> Vec<CreateEmbed> {
     let mut header = format!("**{}** · {}", v.rarity, v.element);
     if !v.subtitle.is_empty() {
@@ -2953,6 +3062,7 @@ fn gbf_char_embeds(v: &GbfCharView) -> Vec<CreateEmbed> {
     embeds
 }
 
+/// GBF weapon reply: header line, stats, and up to six skills as fields on the main embed.
 fn gbf_weapon_embeds(v: &GbfWeaponView) -> Vec<CreateEmbed> {
     let mut header = format!("**{}** · {} · {}", v.rarity, v.element, v.proficiency);
     if !v.series.is_empty() {
