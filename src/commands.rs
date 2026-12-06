@@ -994,13 +994,15 @@ impl Handler {
             list.iter().find(|s| s.title.eq_ignore_ascii_case(arg))
                 .or_else(|| search(&list, arg, 1).first().copied()).map(|s| s.title.clone())
         }.ok_or_else(|| format!("No Sinner found for `{arg}`."))?;
-        let data = ptn::fetch_sinner(&self.http, &title).await.map_err(|e| {
+        let (data, portrait) = tokio::join!(ptn::fetch_sinner(&self.http, &title), ptn::fetch_portrait(&self.http, &title));
+        let data = data.map_err(|e| {
             warn!("PTN Sinner fetch failed: {e:#}"); "Could not load this Sinner from the Path to Nowhere Wiki.".to_string()
         })?;
         let get = |key: &str| data.get(key).map(String::as_str).unwrap_or("");
         let mut embed = CreateEmbed::new().title(&title)
             .description(format!("**Rank:** {}  •  **Role:** {}  •  **Alignment:** {}", get("rank"), get("roles"), get("alignment")))
             .footer(CreateEmbedFooter::new("Source: Path to Nowhere Wiki (wiki.gg)"));
+        if let Some(url) = portrait { embed = embed.image(url); }
         let stats = format!("HP {} · ATK {} · DEF {} · RES {}", get("hp90"), get("atk90"), get("def90"), get("res90"));
         if !get("hp90").is_empty() { embed = embed.field("Level 90", stats, false); }
         // Wiki skill levels after level one describe only the incremental change.

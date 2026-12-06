@@ -24,9 +24,11 @@ pub async fn fetch_index(http: &reqwest::Client) -> Result<Vec<Sinner>> {
     let mut result = Vec::new();
     let mut continuation = String::new();
     loop {
-        let value: Value = http.get(API).query(&[("action", "query"), ("list", "embeddedin"),
-            ("eititle", "Template:SinnerPage"), ("einamespace", "0"), ("eilimit", "500"),
-            ("eicontinue", &continuation), ("format", "json")]).send().await?.error_for_status()?.json().await?;
+        // MediaWiki rejects an empty eicontinue (badcontinue), so only send it once we have one.
+        let mut params = vec![("action", "query"), ("list", "embeddedin"),
+            ("eititle", "Template:SinnerPage"), ("einamespace", "0"), ("eilimit", "500"), ("format", "json")];
+        if !continuation.is_empty() { params.push(("eicontinue", continuation.as_str())); }
+        let value: Value = http.get(API).query(&params).send().await?.error_for_status()?.json().await?;
         let pages = value["query"]["embeddedin"].as_array().context("missing Sinner roster")?;
         for page in pages {
             if let Some(title) = page["title"].as_str() {
@@ -64,6 +66,16 @@ fn fields(wikitext: &str) -> HashMap<String, String> {
     result
 }
 
+// Every Sinner infobox uses File:<PAGENAME>_Prisonphoto.png; the API gives the exact served URL.
+pub async fn fetch_portrait(http: &reqwest::Client, title: &str) -> Option<String> {
+    let file = format!("File:{title}_Prisonphoto.png");
+    let v: Value = http.get(API).query(&[("action", "query"), ("titles", file.as_str()), ("prop", "imageinfo"),
+        ("iiprop", "url"), ("format", "json")])
+        .send().await.ok()?.error_for_status().ok()?.json().await.ok()?;
+    let page = v["query"]["pages"].as_object()?.values().next()?;
+    page["imageinfo"][0]["url"].as_str().map(str::to_string)
+}
+
 pub async fn fetch_sinner(http: &reqwest::Client, title: &str) -> Result<HashMap<String, String>> {
     let v: Value = http.get(API).query(&[("action", "query"), ("titles", title), ("prop", "revisions"),
         ("rvprop", "content"), ("rvslots", "main"), ("format", "json")])
@@ -83,5 +95,25 @@ mod tests {
         assert_eq!(data["hp90"], "3821");
         assert_eq!(data["name"], "Hecate");
         assert_eq!(data["badescription1"], "Deal 105% Magic Damage.");
+    }
+
+    #[tokio::test]
+    #[ignore] // network: cargo test -- --ignored --nocapture
+    async fn live_roster() {
+        let http = reqwest::Client::builder().user_agent("chaldea-helper/0.1").build().unwrap();
+        let list = super::fetch_index(&http).await.unwrap();
+        println!("{} Sinners", list.len());
+        assert!(list.len() > 50);
+    }
+
+    #[tokio::test]
+    #[ignore] // network: cargo test -- --ignored --nocapture
+    async fn live_portrait() {
+        let http = reqwest::Client::builder().user_agent("chaldea-helper/0.1").build().unwrap();
+        for title in ["Hecate", "L.L.", "Lady Pearl"] {
+            let url = super::fetch_portrait(&http, title).await;
+            println!("{title}: {url:?}");
+            assert!(url.is_some());
+        }
     }
 }
