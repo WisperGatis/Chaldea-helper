@@ -21,6 +21,9 @@ Each server can choose where its alerts go and which games it follows, without t
 
 Settings are saved in `guilds.json`, next to `state.json`. The bot needs permission to send messages and embeds in the chosen channel. To ping a role that isn't set to "allow anyone to @mention", the bot also needs the "Mention @everyone, @here and All Roles" permission in that channel. Alerts still depend on the bot's own switches: a game that is turned off in `.env` (for example `NIKKE_CHECK=false` or `RESET_GAMES` without `nikke`) won't be sent to any server.
 
+## `/redeem-code`
+Lists NIKKE redeem codes first seen by the bot in the last 7 days. If there are none, it lists the codes still active. The code list comes from the public BlablaLink feed through `nikke-api.pages.dev`, and the feed doesn't say what each code gives. Codes the bot finds are saved in `codes.json`, so each one is announced once. There is no FGO JP code source yet.
+
 ## FGO JP event tracking
 
 The bot posts new FGO JP main events and a reminder when one is within 24h of ending. Event data comes from Atlas Academy's master-data export (`nice_event.json`). It is downloaded only when Atlas reports a new JP version, which usually means the game was just patched, and at least once a day. This avoids waiting for a wiki to catch up. Event data is cached in `fgo_events.json`, next to `state.json`. On the first run the bot records current events silently. Event names are the Japanese originals, and times are shown in each reader's timezone.
@@ -72,7 +75,7 @@ cp .env.example .env   # then edit it
 | `BLACKMOD_VERSION_REGEX` | no | Regex, **first capture group** = version. Default matches `Version 2.x.x`. Check it against the real page! |
 | `CHECK_INTERVAL_HOURS` | no | Default `3` (decimals OK) |
 | `ATLAS_CHECK` | no | Default `true` |
-| `ENABLE_COMMANDS` | no | Default `true`. Enables `/ptn`, `/servant`, `/nikke`, `/student`, `/agent`, `/bd2`, `/genshin`, `/hi3`, `/hsr`, `/resonator`, `/arknights`, `/endfield`, `/azurlane`, `/nte`, `/weapon`, `/tier-list` and `/config` (keeps a gateway connection open) |
+| `ENABLE_COMMANDS` | no | Default `true`. Enables `/search`, `/ptn`, `/servant`, `/nikke`, `/student`, `/agent`, `/bd2`, `/genshin`, `/hi3`, `/hsr`, `/resonator`, `/arknights`, `/endfield`, `/azurlane`, `/nte`, `/weapon`, `/tier-list`, `/patch-notes` and `/config` (keeps a gateway connection open) |
 | `NIKKE_CHECK` | no | Default `true` |
 | `FGO_EVENTS` | no | Default `true`. FGO JP event announcements, see *FGO JP event tracking* |
 | `NIKKE_API_URL` | no | Default `https://nikke-api.pages.dev` (data source for `/nikke`) |
@@ -89,6 +92,7 @@ cp .env.example .env   # then edit it
 | `AZURLANE_API_URL` | no | Default `AzurAPI/azurapi-js-setup` base URL (data source for `/azurlane` & `/weapon azurlane`) |
 | `NTE_API_URL` | no | Default `https://static.nanoka.cc` (data source for `/nte` & `/weapon nte`) |
 | `RESET_REMINDERS`, `RESET_GAMES`, `FGO_RESET_UTC`, `NIKKE_RESET_UTC`, `RESET_WARN_MINUTES` | no | See *Daily reset reminders* |
+| `NIKKE_CODES` | no | Default `true`. Announce newly active NIKKE redeem codes to the env channel and to servers that follow NIKKE. Also needed for `/redeem-code`'s memory of what's new. |
 | `PING_ROLE_ID` | no | Role to ping in the `DISCORD_CHANNEL_ID` channel. Servers set their own with `/config ping`. |
 | `STATE_PATH` | no | Default `state.json` |
 | `RUST_LOG` | no | Default `info` |
@@ -181,6 +185,10 @@ Data and images come from [nanoka.cc](https://nte.nanoka.cc) (unofficial, free, 
 - **`/e7 <name>`** — **Epic Seven** Heroes (rarity, element, class, zodiac, Lv.60 awakened stats, S1–S3 skills & Soulburn; data from Fribbels & `epic7db.com`).
 - **`/gbf <name>`** — **Granblue Fantasy** Characters (rarity, element, race, weapon specialties, max stats, Charge Attack, Active & Support skills with official art; data from `granblue.team`).
 
+## `/search <name>`
+
+Searches **every** character and weapon list at once: FGO servants, NIKKE, Blue Archive, ZZZ agents, Brown Dust 2, Genshin, HI3, HSR, WuWa, Arknights, Endfield, Azur Lane, NTE, Limbus, Path to Nowhere, Reverse: 1999, PGR, Umamusume, GFL2, Epic Seven, GBF, and every `/weapon` list. Start typing and the dropdown shows the game next to each match (round-robin, so one big list can't crowd out the others). Picking a result opens the same reply as its game's command. Typing a name and sending without picking uses the top suggestion. GBF is searched from its cached list here, so it does not call the live GBF API on every keystroke.
+
 ## `/weapon <wuwa|genshin|hi3|hsr|zzz|endfield|azurlane|nte|limbus|r1999|pgr|uma|gfl2|e7|gbf> <name>`
 
 Weapon, Light Cone, W-Engine, Arc, E.G.O, Psychube, Artifact, Support Card and Equipment lookup separated by game (all with autocomplete, max-level stats, passives and icons):
@@ -199,6 +207,18 @@ Weapon, Light Cone, W-Engine, Arc, E.G.O, Psychube, Artifact, Support Card and E
 - `/weapon gfl2 <name>` — Girls' Frontline 2 Weapons (ATK, substat, trait & Calib. 1 → 6 effect)
 - `/weapon e7 <name>` — Epic Seven Artifacts (class restriction, max Lv.30 stats & max-level effect)
 - `/weapon gbf <name>` — Granblue Fantasy Weapons (element, weapon type, max stats & weapon skills)
+
+## `/patch-notes <game>`
+
+Shows the latest official patch / update announcement for a game, plus links to other recent notices. It uses open, keyless feeds:
+
+| Source | Games |
+|---|---|
+| Steam news API | Blue Archive, ZZZ, Wuthering Waves, Endfield, NTE, Limbus, Reverse: 1999, PGR, Umamusume, GFL2, Epic Seven, Granblue Fantasy, Honkai Impact 3rd |
+| HoYoLAB official news API | Genshin Impact, Honkai: Star Rail |
+| Link only (no open feed found) | FGO, NIKKE, Brown Dust 2, Arknights, Azur Lane |
+
+The Steam and HoYoLAB posts are quoted from the official announcement, truncated, with a link to the full text. To add a game, add a row to `GAMES` in `src/patchnotes.rs`. Discord allows at most 25 choices. Run `cargo test live_every_game -- --ignored --nocapture` to check every feed.
 
 ## `/tier-list <game>`
 

@@ -14,10 +14,12 @@ mod genshin;
 mod guilds;
 mod gfl2;
 mod hi3;
+mod codes;
 mod hsr;
 mod limbus;
 mod nikke;
 mod notify;
+mod patchnotes;
 mod nte;
 mod pgr;
 mod ptn;
@@ -58,6 +60,11 @@ async fn main() -> Result<()> {
     // Per-server settings from /config, shared by the alert senders and the command handler.
     let guilds = Arc::new(RwLock::new(guilds::Store::load(cfg.state_path.with_file_name("guilds.json")).await));
     let dest = Arc::new(notify::Dest::new(&cfg, guilds.clone()));
+    // NIKKE redeem codes: remembered in codes.json so each code is announced once.
+    let codes = Arc::new(RwLock::new(codes::CodeStore::load(cfg.state_path.with_file_name("codes.json")).await));
+    if cfg.nikke_codes {
+        tokio::spawn(codes::run(cfg.clone(), http.clone(), dest.clone(), codes.clone()));
+    }
     let poller = tokio::spawn(poll_loop(cfg.clone(), http.clone(), dest.clone()));
     let resets = tokio::spawn(reset::run(cfg.clone(), dest));
 
@@ -112,6 +119,7 @@ async fn main() -> Result<()> {
         let handler = commands::Handler {
             http: http.clone(),
             guilds,
+            codes,
             servants,
             nikkes,
             nikke_api: cfg.nikke_api.clone(),

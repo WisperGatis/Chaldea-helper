@@ -1,4 +1,4 @@
-//! Slash commands (gateway): /servant, /nikke, /student, /agent, /bd2, /genshin, /hi3, /hsr, /resonator, /arknights, /endfield, /azurlane, /nte, /limbus, /r1999, /pgr, /uma, /gfl2, /e7, /gbf, /weapon and /tier-list.
+//! Slash commands (gateway): /search (all games), /servant, /nikke, /student, /agent, /bd2, /genshin, /hi3, /hsr, /resonator, /arknights, /endfield, /azurlane, /nte, /limbus, /r1999, /pgr, /uma, /gfl2, /e7, /gbf, /weapon, /tier-list and /patch-notes.
 use crate::arknights::{ArknightsEntry, ArknightsView};
 use crate::atlas::{self, Ability, ServantEntry, ServantView};
 use crate::azurlane::{AzurLaneIndex, EquipView, ShipView};
@@ -14,11 +14,12 @@ use crate::hsr::{self, HsrIndex, HsrView, LightConeView};
 use crate::limbus::{self, EgoView, IdentityView, LimbusIndex};
 use crate::nikke::{self, NikkeEntry, NikkeView};
 use crate::nte::{self, NteIndex, NteView, NteWeaponView};
+use crate::codes;
 use crate::guilds::{self, Settings};
 use crate::ptn::{self, Sinner};
 use crate::pgr::{self, ConstructView, PgrIndex, PgrWeaponView};
 use crate::r1999::{self, ArcanistView, PsychubeView, R1999Index};
-use crate::search::search;
+use crate::search::{search, Keyed};
 use crate::tierlist;
 use crate::umamusume::{UmaCharView, UmaIndex, UmaSupportView};
 use crate::wuwa::{self, WeaponView, WuwaIndex, WuwaView};
@@ -27,12 +28,59 @@ use serenity::all::*;
 use std::sync::{Arc, RwLock};
 use tracing::{info, warn};
 
+/// Every list `/search` covers, as (lookup key, label shown in its dropdown). Keys match `Handler::lookup`.
+const SEARCH_KEYS: &[(&str, &str)] = &[
+    ("servant", "FGO servant"),
+    ("nikke", "NIKKE"),
+    ("student", "Blue Archive"),
+    ("agent", "ZZZ agent"),
+    ("bd2", "Brown Dust 2"),
+    ("genshin", "Genshin"),
+    ("hi3", "HI3 battlesuit"),
+    ("hsr", "HSR"),
+    ("resonator", "WuWa resonator"),
+    ("arknights", "Arknights"),
+    ("endfield", "Endfield operator"),
+    ("azurlane", "Azur Lane"),
+    ("nte", "NTE"),
+    ("limbus", "Limbus"),
+    ("ptn", "Path to Nowhere"),
+    ("r1999", "Reverse: 1999"),
+    ("pgr", "PGR construct"),
+    ("uma", "Umamusume"),
+    ("gfl2", "GFL2 doll"),
+    ("e7", "Epic Seven hero"),
+    ("gbf", "GBF character"),
+    ("weapon/wuwa", "WuWa weapon"),
+    ("weapon/genshin", "Genshin weapon"),
+    ("weapon/hi3", "HI3 weapon"),
+    ("weapon/hsr", "HSR light cone"),
+    ("weapon/zzz", "ZZZ W-Engine"),
+    ("weapon/endfield", "Endfield weapon"),
+    ("weapon/azurlane", "Azur Lane equipment"),
+    ("weapon/nte", "NTE arc"),
+    ("weapon/limbus", "Limbus E.G.O"),
+    ("weapon/r1999", "Reverse: 1999 psychube"),
+    ("weapon/pgr", "PGR weapon"),
+    ("weapon/uma", "Umamusume support"),
+    ("weapon/gfl2", "GFL2 weapon"),
+    ("weapon/e7", "Epic Seven artifact"),
+    ("weapon/gbf", "GBF weapon"),
+];
+
+/// Splits a `/search` value "key|value" when the key is one `/search` knows.
+fn split_pick(s: &str) -> Option<(&str, &str)> {
+    let (key, value) = s.split_once('|')?;
+    SEARCH_KEYS.iter().any(|(k, _)| *k == key).then_some((key, value))
+}
 /// The gateway event handler. Holds one shared HTTP client, one `Arc<RwLock<..>>` index per game
 /// (filled in by the background refresh tasks in `main.rs`), and the base URL for each game's API.
 pub struct Handler {
     pub http: reqwest::Client,
     /// Per-server `/config` settings (alert channel and tracked games).
     pub guilds: Arc<RwLock<guilds::Store>>,
+    /// NIKKE redeem-code memory (first-seen times), shared with the code poller.
+    pub codes: Arc<RwLock<codes::CodeStore>>,
     pub servants: Arc<RwLock<Vec<ServantEntry>>>,
     pub nikkes: Arc<RwLock<Vec<NikkeEntry>>>,
     pub nikke_api: String,
@@ -375,6 +423,15 @@ impl EventHandler for Handler {
                     .add_string_choice("Epic Seven (E7)", "e7")
                     .add_string_choice("Granblue Fantasy (GBF)", "gbf"),
             );
+        let mut patch_game = CreateCommandOption::new(CommandOptionType::String, "game", "Choose a game").required(true);
+        for (key, name) in crate::patchnotes::choices() {
+            patch_game = patch_game.add_string_choice(name, key);
+        }
+        let patch_cmd = CreateCommand::new("patch-notes")
+            .description("Latest official patch notes / update announcement for a game")
+            .add_option(patch_game);
+        let redeem_cmd = CreateCommand::new("redeem-code")
+            .description("List NIKKE redeem codes added in the last 7 days");
         // Server settings. Only members with Manage Server can use it, and it doesn't work in DMs.
         let mut game_option = CreateCommandOption::new(CommandOptionType::String, "game", "Game").required(true);
         for (key, label) in guilds::GAMES {
@@ -395,13 +452,20 @@ impl EventHandler for Handler {
                     .add_sub_option(CreateCommandOption::new(CommandOptionType::Role, "role", "Role to ping")),
             )
             .add_option(CreateCommandOption::new(CommandOptionType::SubCommand, "show", "Show this server's alert channel, ping role and tracked games"));
+        let search_cmd = CreateCommand::new("search")
+            .description("Search every game's characters and weapons at once")
+            .add_option(
+                CreateCommandOption::new(CommandOptionType::String, "name", "Character or weapon name from any game, start typing to search")
+                    .required(true)
+                    .set_autocomplete(true),
+            );
         // Registers the whole list at once. Failure is logged, and the bot keeps running.
         match Command::set_global_commands(
             &ctx.http,
             vec![
                 cmd, nikke_cmd, student_cmd, agent_cmd, bd2_cmd, genshin_cmd, hi3_cmd, hsr_cmd, resonator_cmd,
                 arknights_cmd, endfield_cmd, azurlane_cmd, nte_cmd, limbus_cmd, r1999_cmd, ptn_cmd, pgr_cmd,
-                uma_cmd, gfl2_cmd, e7_cmd, gbf_cmd, weapon_cmd, tierlist_cmd, config_cmd,
+                uma_cmd, gfl2_cmd, e7_cmd, gbf_cmd, weapon_cmd, search_cmd, tierlist_cmd, patch_cmd, config_cmd, redeem_cmd,
             ],
         )
         .await
@@ -437,313 +501,20 @@ impl EventHandler for Handler {
                 // the matching command looks up later. Discord allows at most 25 choices.
                 let q = ac.data.autocomplete().map(|a| a.value.to_string()).unwrap_or_default();
                 let choices: Vec<(String, String)> = match ac.data.name.as_str() {
-                    "nikke" => {
-                        let list = self.nikkes.read().unwrap();
-                        search(&list, &q, 25)
-                            .into_iter()
-                            .map(|n| (format!("{} — {} {} (Burst {})", n.name, n.rarity, n.class, n.burst), n.id.to_string()))
-                            .collect()
-                    }
-                    "student" => {
-                        let list = self.students.read().unwrap();
-                        search(&list, &q, 25)
-                            .into_iter()
-                            .map(|s| (format!("{} — ★{} {} · {} ({})", s.name, s.rarity, s.role, s.bullet_type, s.school), s.id.to_string()))
-                            .collect()
-                    }
-                    "agent" => {
-                        let idx = self.zzz.read().unwrap();
-                        search(&idx.agents, &q, 25)
-                            .into_iter()
-                            .map(|a| (format!("{} — {}-Rank {} ({})", a.name, a.rank, a.specialty, a.element), a.id.to_string()))
-                            .collect()
-                    }
-                    "bd2" => {
-                        let list = self.bd2.read().unwrap();
-                        search(&list, &q, 25)
-                            .into_iter()
-                            .map(|c| {
-                                let label = format!(
-                                    "{} — ★{} {} {} ({} costume{})",
-                                    c.name, c.star, c.element, c.damage_type, c.costume_count,
-                                    if c.costume_count == 1 { "" } else { "s" }
-                                );
-                                (label, c.id.clone())
-                            })
-                            .collect()
-                    }
-                    "genshin" => {
-                        let idx = self.genshin.read().unwrap();
-                        search(&idx.chars, &q, 25)
-                            .into_iter()
-                            .map(|c| (format!("{} — ★{} {} {}", c.name, c.rarity, c.element, c.weapon), c.id.clone()))
-                            .collect()
-                    }
-                    "hi3" => {
-                        let idx = self.hi3.read().unwrap();
-                        search(&idx.battlesuits, &q, 25)
-                            .into_iter()
-                            .map(|suit| (suit.choice_label(), suit.name.clone()))
-                            .collect()
-                    }
-                    "hsr" => {
-                        let idx = self.hsr.read().unwrap();
-                        search(&idx.chars, &q, 25)
-                            .into_iter()
-                            .map(|c| (format!("{} — ★{} {} ({})", c.name, c.rarity, c.path, c.element), c.id.clone()))
-                            .collect()
-                    }
-                    "resonator" => {
-                        let idx = self.wuwa.read().unwrap();
-                        search(&idx.chars, &q, 25)
-                            .into_iter()
-                            .map(|c| (format!("{} — ★{} {} {}", c.name, c.rarity, c.element, c.weapon), c.id.clone()))
-                            .collect()
-                    }
-                    "arknights" => {
-                        let list = self.arknights.read().unwrap();
-                        search(&list, &q, 25)
-                            .into_iter()
-                            .map(|o| {
-                                let label = if o.branch.is_empty() {
-                                    format!("{} — ★{} {}", o.name, o.rarity, o.class)
-                                } else {
-                                    format!("{} — ★{} {} ({})", o.name, o.rarity, o.class, o.branch)
-                                };
-                                (label, o.id.clone())
-                            })
-                            .collect()
-                    }
-                    "endfield" => {
-                        let idx = self.endfield.read().unwrap();
-                        search(&idx.chars, &q, 25)
-                            .into_iter()
-                            .map(|c| (format!("{} — ★{} {} · {} ({})", c.name, c.rarity, c.class, c.element, c.weapon_type), c.id.clone()))
-                            .collect()
-                    }
-                    "azurlane" => {
-                        let idx = self.azurlane.read().unwrap();
-                        search(&idx.ships, &q, 25)
-                            .into_iter()
-                            .map(|s| (format!("{} — {} {} ({})", s.name, s.rarity, s.hull_type, s.faction), s.id.clone()))
-                            .collect()
-                    }
-                    "nte" => {
-                        let idx = self.nte.read().unwrap();
-                        search(&idx.chars, &q, 25)
-                            .into_iter()
-                            .map(|c| (format!("{} — ★{} {}", c.name, c.rarity, c.element), c.id.clone()))
-                            .collect()
-                    }
-                    "limbus" => {
-                        let idx = self.limbus.read().unwrap();
-                        search(&idx.identities, &q, 25)
-                            .into_iter()
-                            .map(|i| (i.title.clone(), i.title.clone()))
-                            .collect()
-                    }
-                    "ptn" => {
-                        let idx = self.ptn.read().unwrap();
-                        search(&idx, &q, 25).into_iter().map(|s| (s.title.clone(), s.title.clone())).collect()
-                    }
-                    "r1999" => {
-                        let idx = self.r1999.read().unwrap();
-                        search(&idx.arcanists, &q, 25)
-                            .into_iter()
-                            .map(|a| (a.title.clone(), a.title.clone()))
-                            .collect()
-                    }
-                    "pgr" => {
-                        let idx = self.pgr.read().unwrap();
-                        search(&idx.constructs, &q, 25)
-                            .into_iter()
-                            .map(|c| (c.title.clone(), c.title.clone()))
-                            .collect()
-                    }
-                    "uma" => {
-                        let idx = self.uma.read().unwrap();
-                        search(&idx.chars, &q, 25)
-                            .into_iter()
-                            .map(|c| {
-                                let label = if c.va.is_empty() { c.name.clone() } else { format!("{} (CV: {})", c.name, c.va) };
-                                (label, c.id.clone())
-                            })
-                            .collect()
-                    }
-                    "gfl2" => {
-                        let idx = self.gfl2.read().unwrap();
-                        search(&idx.dolls, &q, 25)
-                            .into_iter()
-                            .map(|d| (d.choice_label(), d.name.clone()))
-                            .collect()
-                    }
-                    "e7" => {
-                        let idx = self.e7.read().unwrap();
-                        search(&idx.heroes, &q, 25)
-                            .into_iter()
-                            .map(|h| (h.choice_label(), h.slug.clone()))
-                            .collect()
-                    }
-                    "gbf" => {
-                        // GBF searches the live API once the user has typed 2+ characters. Before that,
-                        // the first 25 cached entries are shown.
-                        let trimmed = q.trim();
-                        if trimmed.chars().count() >= 2 {
-                            gbf::search_characters(&self.http, &self.gbf_api, trimmed)
-                                .await
-                                .unwrap_or_default()
-                                .into_iter()
-                                .take(25)
-                                .map(|c| (c.choice_label(), c.granblue_id))
-                                .collect()
-                        } else {
-                            let idx = self.gbf.read().unwrap();
-                            idx.chars
-                                .iter()
-                                .take(25)
-                                .map(|c| (c.choice_label(), c.granblue_id.clone()))
-                                .collect()
-                        }
-                    }
+                    // `/search` looks across every list. Its values are "key|value" (see `search_all`).
+                    "search" => self.cross_game_choices(&q),
+                    "gbf" => self.gbf_char_choices(&q).await,
                     "weapon" => {
                         // The subcommand the user picked decides which list to search.
                         let sub = ac.data.options.first().map(|o| o.name.as_str()).unwrap_or("");
-                        match sub {
-                            "wuwa" => {
-                                let idx = self.wuwa.read().unwrap();
-                                search(&idx.weapons, &q, 25)
-                                    .into_iter()
-                                    .map(|w| (format!("{} — ★{} {}", w.name, w.rarity, w.weapon_type), w.id.clone()))
-                                    .collect()
-                            }
-                            "genshin" => {
-                                let idx = self.genshin.read().unwrap();
-                                search(&idx.weapons, &q, 25)
-                                    .into_iter()
-                                    .map(|w| (format!("{} — ★{} {}", w.name, w.rarity, w.weapon_type), w.id.clone()))
-                                    .collect()
-                            }
-                            "hi3" => {
-                                let idx = self.hi3.read().unwrap();
-                                search(&idx.weapons, &q, 25)
-                                    .into_iter()
-                                    .map(|weapon| (weapon.name.clone(), weapon.name.clone()))
-                                    .collect()
-                            }
-                            "hsr" => {
-                                let idx = self.hsr.read().unwrap();
-                                search(&idx.lightcones, &q, 25)
-                                    .into_iter()
-                                    .map(|lc| (format!("{} — ★{} {}", lc.name, lc.rarity, lc.path), lc.id.clone()))
-                                    .collect()
-                            }
-                            "zzz" => {
-                                let idx = self.zzz.read().unwrap();
-                                search(&idx.wengines, &q, 25)
-                                    .into_iter()
-                                    .map(|w| (format!("{} — {}-Rank {}", w.name, w.rank, w.specialty), w.id.to_string()))
-                                    .collect()
-                            }
-                            "endfield" => {
-                                let idx = self.endfield.read().unwrap();
-                                search(&idx.weapons, &q, 25)
-                                    .into_iter()
-                                    .map(|w| (format!("{} — ★{} {}", w.name, w.rarity, w.weapon_type), w.id.clone()))
-                                    .collect()
-                            }
-                            "azurlane" => {
-                                let idx = self.azurlane.read().unwrap();
-                                search(&idx.equips, &q, 25)
-                                    .into_iter()
-                                    .map(|e| (format!("{} — {} ({})", e.name, e.rarity, e.category), e.id.clone()))
-                                    .collect()
-                            }
-                            "nte" => {
-                                let idx = self.nte.read().unwrap();
-                                search(&idx.weapons, &q, 25)
-                                    .into_iter()
-                                    .map(|w| {
-                                        let label = if w.sub_stat.is_empty() {
-                                            format!("{} — ★{} Arc", w.name, w.rarity)
-                                        } else {
-                                            format!("{} — ★{} Arc ({})", w.name, w.rarity, w.sub_stat)
-                                        };
-                                        (label, w.id.clone())
-                                    })
-                                    .collect()
-                            }
-                            "limbus" => {
-                                let idx = self.limbus.read().unwrap();
-                                search(&idx.egos, &q, 25)
-                                    .into_iter()
-                                    .map(|e| (e.title.clone(), e.title.clone()))
-                                    .collect()
-                            }
-                            "r1999" => {
-                                let idx = self.r1999.read().unwrap();
-                                search(&idx.psychubes, &q, 25)
-                                    .into_iter()
-                                    .map(|p| (p.title.clone(), p.title.clone()))
-                                    .collect()
-                            }
-                            "pgr" => {
-                                let idx = self.pgr.read().unwrap();
-                                search(&idx.weapons, &q, 25)
-                                    .into_iter()
-                                    .map(|w| (format!("{} — ★6 Weapon", w.title), w.title.clone()))
-                                    .collect()
-                            }
-                            "uma" => {
-                                let idx = self.uma.read().unwrap();
-                                search(&idx.supports, &q, 25)
-                                    .into_iter()
-                                    .map(|s| (format!("{} — {} {}", s.name, s.rarity, s.card_type), s.id.clone()))
-                                    .collect()
-                            }
-                            "gfl2" => {
-                                let idx = self.gfl2.read().unwrap();
-                                search(&idx.weapons, &q, 25)
-                                    .into_iter()
-                                    .map(|w| (w.choice_label(), w.name.clone()))
-                                    .collect()
-                            }
-                            "e7" => {
-                                let idx = self.e7.read().unwrap();
-                                search(&idx.artifacts, &q, 25)
-                                    .into_iter()
-                                    .map(|a| (a.choice_label(), a.slug.clone()))
-                                    .collect()
-                            }
-                            "gbf" => {
-                                let trimmed = q.trim();
-                                if trimmed.chars().count() >= 2 {
-                                    gbf::search_weapons(&self.http, &self.gbf_api, trimmed)
-                                        .await
-                                        .unwrap_or_default()
-                                        .into_iter()
-                                        .take(25)
-                                        .map(|w| (w.choice_label(), w.granblue_id))
-                                        .collect()
-                                } else {
-                                    let idx = self.gbf.read().unwrap();
-                                    idx.weapons
-                                        .iter()
-                                        .take(25)
-                                        .map(|w| (w.choice_label(), w.granblue_id.clone()))
-                                        .collect()
-                                }
-                            }
-                            _ => Vec::new(),
+                        if sub == "gbf" {
+                            self.gbf_weapon_choices(&q).await
+                        } else {
+                            self.cached_choices(&format!("weapon/{sub}"), &q)
                         }
                     }
-                    // Anything not matched above is `/servant`.
-                    _ => {
-                        let list = self.servants.read().unwrap();
-                        search(&list, &q, 25)
-                            .into_iter()
-                            .map(|s| (format!("{} — {} ★{} (#{})", s.name, s.class, s.rarity, s.collection_no), s.collection_no.to_string()))
-                            .collect()
-                    }
+                    // Every other game's dropdown is a plain search of its cached list.
+                    name => self.cached_choices(name, &q),
                 };
                 // Discord rejects choice names longer than 100 characters, so cut them down here.
                 let mut resp = CreateAutocompleteResponse::new();
@@ -755,6 +526,19 @@ impl EventHandler for Handler {
                 }
             }
             // Slash commands. Only the names in this list are handled here.
+            // /redeem-code fetches the code feed, so defer first, then fill in the reply.
+            Interaction::Command(cmd) if cmd.data.name == "redeem-code" => {
+                if cmd.defer(&ctx.http).await.is_err() {
+                    return;
+                }
+                let edit = match self.redeem_codes().await {
+                    Ok(embed) => EditInteractionResponse::new().embed(embed),
+                    Err(msg) => EditInteractionResponse::new().content(msg),
+                };
+                if let Err(e) = cmd.edit_response(&ctx.http, edit).await {
+                    warn!("redeem-code reply failed: {e:#}");
+                }
+            }
             // /config replies privately (ephemeral) and needs no deferral, since it doesn't do any network work.
             Interaction::Command(cmd) if cmd.data.name == "config" => {
                 let text = self.config_command(&cmd).await;
@@ -763,7 +547,7 @@ impl EventHandler for Handler {
                     warn!("config reply failed: {e:#}");
                 }
             }
-            Interaction::Command(cmd) if matches!(cmd.data.name.as_str(), "servant" | "nikke" | "student" | "agent" | "bd2" | "genshin" | "hi3" | "hsr" | "resonator" | "arknights" | "endfield" | "azurlane" | "nte" | "limbus" | "r1999" | "ptn" | "pgr" | "uma" | "gfl2" | "e7" | "gbf" | "weapon" | "tier-list") => {
+            Interaction::Command(cmd) if matches!(cmd.data.name.as_str(), "servant" | "nikke" | "student" | "agent" | "bd2" | "genshin" | "hi3" | "hsr" | "resonator" | "arknights" | "endfield" | "azurlane" | "nte" | "limbus" | "r1999" | "ptn" | "pgr" | "uma" | "gfl2" | "e7" | "gbf" | "weapon" | "search" | "tier-list" | "patch-notes") => {
                 // Pull out the subcommand name (only `/weapon` uses one) and the text the user typed.
                 let resolved = cmd.data.options();
                 let (subcmd, arg) = match resolved.first() {
@@ -794,50 +578,19 @@ impl EventHandler for Handler {
                     return;
                 }
                 // Dispatch to the lookup for this command. Each returns the embeds, or a message for the user.
+                // `/weapon` picks its game by subcommand, so its key is "weapon/<game>".
+                let key = match cmd.data.name.as_str() {
+                    "weapon" => format!("weapon/{}", subcmd.unwrap_or("")),
+                    name => name.to_string(),
+                };
                 let res = match cmd.data.name.as_str() {
-                    "nikke" => self.nikke(&arg).await,
-                    "student" => self.student(&arg),
-                    "agent" => self.agent(&arg).await,
-                    "bd2" => self.bd2(&arg),
-                    "genshin" => self.genshin(&arg).await,
-                    "hi3" => self.hi3_lookup(&arg, false).await,
-                    "hsr" => self.hsr(&arg).await,
-                    "resonator" => self.wuwa(&arg).await,
-                    "arknights" => self.arknights(&arg),
-                    "endfield" => self.endfield(&arg),
-                    "azurlane" => self.azurlane(&arg),
-                    "nte" => self.nte(&arg).await,
-                    "limbus" => self.limbus_id(&arg).await,
-                    "r1999" => self.r1999_char(&arg).await,
-                    "ptn" => self.ptn_char(&arg).await,
-                    "pgr" => self.pgr_char(&arg).await,
-                    "uma" => self.uma_char(&arg),
-                    "gfl2" => self.gfl2_doll(&arg).await,
-                    "e7" => self.e7_hero(&arg).await,
-                    "gbf" => self.gbf_char(&arg).await,
-                    "weapon" => match subcmd.unwrap_or("") {
-                        "wuwa" => self.wuwa_weapon(&arg).await,
-                        "genshin" => self.genshin_weapon(&arg).await,
-                        "hi3" => self.hi3_lookup(&arg, true).await,
-                        "hsr" => self.hsr_lightcone(&arg).await,
-                        "zzz" => self.zzz_wengine(&arg).await,
-                        "endfield" => self.endfield_weapon(&arg),
-                        "azurlane" => self.azurlane_equip(&arg),
-                        "nte" => self.nte_weapon(&arg).await,
-                        "limbus" => self.limbus_ego(&arg).await,
-                        "r1999" => self.r1999_psychube(&arg).await,
-                        "pgr" => self.pgr_weapon(&arg).await,
-                        "uma" => self.uma_support(&arg),
-                        "gfl2" => self.gfl2_weapon(&arg),
-                        "e7" => self.e7_artifact(&arg).await,
-                        "gbf" => self.gbf_weapon(&arg).await,
-                        other => Err(format!("Unknown weapon game `{other}`.")),
-                    },
+                    "patch-notes" => crate::patchnotes::embed_for(&self.http, &arg).await.map(|e| vec![e]),
                     "tier-list" => match tierlist::embed_for(&arg) {
                         Some(e) => Ok(vec![e]),
                         None => Err(format!("Unknown game `{arg}` for `/tier-list`.")),
                     },
-                    _ => self.servant(&arg).await,
+                    "search" => self.search_all(&arg).await,
+                    _ => self.lookup(&key, &arg).await,
                 };
                 // Success shows the embeds. Failure shows the plain-text message instead.
                 let edit = match res {
@@ -854,6 +607,16 @@ impl EventHandler for Handler {
 }
 
 impl Handler {
+    /// Builds the `/redeem-code` reply from the live feed and the bot's first-seen times.
+    async fn redeem_codes(&self) -> Result<CreateEmbed, String> {
+        let list = codes::fetch(&self.http, &self.nikke_api).await.map_err(|e| {
+            warn!("NIKKE code feed failed: {e:#}");
+            "The NIKKE code feed didn't answer, try again in a moment (╥﹏╥)".to_string()
+        })?;
+        let seen = self.codes.read().unwrap().seen();
+        Ok(codes::command_embed(&list, &seen, codes::now()))
+    }
+
     /// Handles `/config channel|track|untrack|show` and returns the text to show the admin.
     async fn config_command(&self, cmd: &CommandInteraction) -> String {
         let Some(guild) = cmd.guild_id else { return "`/config` only works inside a server.".into() };
@@ -943,6 +706,359 @@ impl Handler {
 /// Then do the network fetch with no lock held, because a std `RwLock` guard can't be held across `.await`.
 /// Failures return a short message for the user and log details with `warn!`.
 impl Handler {
+    /// Dropdown choices for one lookup key, read from the in-memory lists (no network). Keys are the
+    /// command names, or `weapon/<game>` for the weapon-like lists under `/weapon`. Values are what the
+    /// lookup accepts (an id or a name). Shared by the per-game dropdowns and by `/search`.
+    fn cached_choices(&self, key: &str, q: &str) -> Vec<(String, String)> {
+        match key {
+            "servant" => {
+                let list = self.servants.read().unwrap();
+                search(&list, q, 25)
+                    .into_iter()
+                    .map(|s| (format!("{} — {} ★{} (#{})", s.name, s.class, s.rarity, s.collection_no), s.collection_no.to_string()))
+                    .collect()
+            }
+            "nikke" => {
+                let list = self.nikkes.read().unwrap();
+                search(&list, q, 25)
+                    .into_iter()
+                    .map(|n| (format!("{} — {} {} (Burst {})", n.name, n.rarity, n.class, n.burst), n.id.to_string()))
+                    .collect()
+            }
+            "student" => {
+                let list = self.students.read().unwrap();
+                search(&list, q, 25)
+                    .into_iter()
+                    .map(|s| (format!("{} — ★{} {} · {} ({})", s.name, s.rarity, s.role, s.bullet_type, s.school), s.id.to_string()))
+                    .collect()
+            }
+            "agent" => {
+                let idx = self.zzz.read().unwrap();
+                search(&idx.agents, q, 25)
+                    .into_iter()
+                    .map(|a| (format!("{} — {}-Rank {} ({})", a.name, a.rank, a.specialty, a.element), a.id.to_string()))
+                    .collect()
+            }
+            "bd2" => {
+                let list = self.bd2.read().unwrap();
+                search(&list, q, 25)
+                    .into_iter()
+                    .map(|c| {
+                        let label = format!(
+                            "{} — ★{} {} {} ({} costume{})",
+                            c.name, c.star, c.element, c.damage_type, c.costume_count,
+                            if c.costume_count == 1 { "" } else { "s" }
+                        );
+                        (label, c.id.clone())
+                    })
+                    .collect()
+            }
+            "genshin" => {
+                let idx = self.genshin.read().unwrap();
+                search(&idx.chars, q, 25)
+                    .into_iter()
+                    .map(|c| (format!("{} — ★{} {} {}", c.name, c.rarity, c.element, c.weapon), c.id.clone()))
+                    .collect()
+            }
+            "hi3" => {
+                let idx = self.hi3.read().unwrap();
+                search(&idx.battlesuits, q, 25)
+                    .into_iter()
+                    .map(|suit| (suit.choice_label(), suit.name.clone()))
+                    .collect()
+            }
+            "hsr" => {
+                let idx = self.hsr.read().unwrap();
+                search(&idx.chars, q, 25)
+                    .into_iter()
+                    .map(|c| (format!("{} — ★{} {} ({})", c.name, c.rarity, c.path, c.element), c.id.clone()))
+                    .collect()
+            }
+            "resonator" => {
+                let idx = self.wuwa.read().unwrap();
+                search(&idx.chars, q, 25)
+                    .into_iter()
+                    .map(|c| (format!("{} — ★{} {} {}", c.name, c.rarity, c.element, c.weapon), c.id.clone()))
+                    .collect()
+            }
+            "arknights" => {
+                let list = self.arknights.read().unwrap();
+                search(&list, q, 25)
+                    .into_iter()
+                    .map(|o| {
+                        let label = if o.branch.is_empty() {
+                            format!("{} — ★{} {}", o.name, o.rarity, o.class)
+                        } else {
+                            format!("{} — ★{} {} ({})", o.name, o.rarity, o.class, o.branch)
+                        };
+                        (label, o.id.clone())
+                    })
+                    .collect()
+            }
+            "endfield" => {
+                let idx = self.endfield.read().unwrap();
+                search(&idx.chars, q, 25)
+                    .into_iter()
+                    .map(|c| (format!("{} — ★{} {} · {} ({})", c.name, c.rarity, c.class, c.element, c.weapon_type), c.id.clone()))
+                    .collect()
+            }
+            "azurlane" => {
+                let idx = self.azurlane.read().unwrap();
+                search(&idx.ships, q, 25)
+                    .into_iter()
+                    .map(|s| (format!("{} — {} {} ({})", s.name, s.rarity, s.hull_type, s.faction), s.id.clone()))
+                    .collect()
+            }
+            "nte" => {
+                let idx = self.nte.read().unwrap();
+                search(&idx.chars, q, 25)
+                    .into_iter()
+                    .map(|c| (format!("{} — ★{} {}", c.name, c.rarity, c.element), c.id.clone()))
+                    .collect()
+            }
+            "limbus" => {
+                let idx = self.limbus.read().unwrap();
+                search(&idx.identities, q, 25).into_iter().map(|i| (i.title.clone(), i.title.clone())).collect()
+            }
+            "ptn" => {
+                let idx = self.ptn.read().unwrap();
+                search(&idx, q, 25).into_iter().map(|s| (s.title.clone(), s.title.clone())).collect()
+            }
+            "r1999" => {
+                let idx = self.r1999.read().unwrap();
+                search(&idx.arcanists, q, 25).into_iter().map(|a| (a.title.clone(), a.title.clone())).collect()
+            }
+            "pgr" => {
+                let idx = self.pgr.read().unwrap();
+                search(&idx.constructs, q, 25).into_iter().map(|c| (c.title.clone(), c.title.clone())).collect()
+            }
+            "uma" => {
+                let idx = self.uma.read().unwrap();
+                search(&idx.chars, q, 25)
+                    .into_iter()
+                    .map(|c| {
+                        let label = if c.va.is_empty() { c.name.clone() } else { format!("{} (CV: {})", c.name, c.va) };
+                        (label, c.id.clone())
+                    })
+                    .collect()
+            }
+            "gfl2" => {
+                let idx = self.gfl2.read().unwrap();
+                search(&idx.dolls, q, 25).into_iter().map(|d| (d.choice_label(), d.name.clone())).collect()
+            }
+            "e7" => {
+                let idx = self.e7.read().unwrap();
+                search(&idx.heroes, q, 25).into_iter().map(|h| (h.choice_label(), h.slug.clone())).collect()
+            }
+            "gbf" => {
+                let idx = self.gbf.read().unwrap();
+                let keys: Vec<Keyed<gbf::CharHit>> = idx.chars.iter().map(|c| Keyed::new(c, &c.name)).collect();
+                search(&keys, q, 25).into_iter().map(|k| (k.item.choice_label(), k.item.granblue_id.clone())).collect()
+            }
+            "weapon/wuwa" => {
+                let idx = self.wuwa.read().unwrap();
+                search(&idx.weapons, q, 25)
+                    .into_iter()
+                    .map(|w| (format!("{} — ★{} {}", w.name, w.rarity, w.weapon_type), w.id.clone()))
+                    .collect()
+            }
+            "weapon/genshin" => {
+                let idx = self.genshin.read().unwrap();
+                search(&idx.weapons, q, 25)
+                    .into_iter()
+                    .map(|w| (format!("{} — ★{} {}", w.name, w.rarity, w.weapon_type), w.id.clone()))
+                    .collect()
+            }
+            "weapon/hi3" => {
+                let idx = self.hi3.read().unwrap();
+                search(&idx.weapons, q, 25).into_iter().map(|weapon| (weapon.name.clone(), weapon.name.clone())).collect()
+            }
+            "weapon/hsr" => {
+                let idx = self.hsr.read().unwrap();
+                search(&idx.lightcones, q, 25)
+                    .into_iter()
+                    .map(|lc| (format!("{} — ★{} {}", lc.name, lc.rarity, lc.path), lc.id.clone()))
+                    .collect()
+            }
+            "weapon/zzz" => {
+                let idx = self.zzz.read().unwrap();
+                search(&idx.wengines, q, 25)
+                    .into_iter()
+                    .map(|w| (format!("{} — {}-Rank {}", w.name, w.rank, w.specialty), w.id.to_string()))
+                    .collect()
+            }
+            "weapon/endfield" => {
+                let idx = self.endfield.read().unwrap();
+                search(&idx.weapons, q, 25)
+                    .into_iter()
+                    .map(|w| (format!("{} — ★{} {}", w.name, w.rarity, w.weapon_type), w.id.clone()))
+                    .collect()
+            }
+            "weapon/azurlane" => {
+                let idx = self.azurlane.read().unwrap();
+                search(&idx.equips, q, 25)
+                    .into_iter()
+                    .map(|e| (format!("{} — {} ({})", e.name, e.rarity, e.category), e.id.clone()))
+                    .collect()
+            }
+            "weapon/nte" => {
+                let idx = self.nte.read().unwrap();
+                search(&idx.weapons, q, 25)
+                    .into_iter()
+                    .map(|w| {
+                        let label = if w.sub_stat.is_empty() {
+                            format!("{} — ★{} Arc", w.name, w.rarity)
+                        } else {
+                            format!("{} — ★{} Arc ({})", w.name, w.rarity, w.sub_stat)
+                        };
+                        (label, w.id.clone())
+                    })
+                    .collect()
+            }
+            "weapon/limbus" => {
+                let idx = self.limbus.read().unwrap();
+                search(&idx.egos, q, 25).into_iter().map(|e| (e.title.clone(), e.title.clone())).collect()
+            }
+            "weapon/r1999" => {
+                let idx = self.r1999.read().unwrap();
+                search(&idx.psychubes, q, 25).into_iter().map(|p| (p.title.clone(), p.title.clone())).collect()
+            }
+            "weapon/pgr" => {
+                let idx = self.pgr.read().unwrap();
+                search(&idx.weapons, q, 25).into_iter().map(|w| (format!("{} — ★6 Weapon", w.title), w.title.clone())).collect()
+            }
+            "weapon/uma" => {
+                let idx = self.uma.read().unwrap();
+                search(&idx.supports, q, 25)
+                    .into_iter()
+                    .map(|s| (format!("{} — {} {}", s.name, s.rarity, s.card_type), s.id.clone()))
+                    .collect()
+            }
+            "weapon/gfl2" => {
+                let idx = self.gfl2.read().unwrap();
+                search(&idx.weapons, q, 25).into_iter().map(|w| (w.choice_label(), w.name.clone())).collect()
+            }
+            "weapon/e7" => {
+                let idx = self.e7.read().unwrap();
+                search(&idx.artifacts, q, 25).into_iter().map(|a| (a.choice_label(), a.slug.clone())).collect()
+            }
+            "weapon/gbf" => {
+                let idx = self.gbf.read().unwrap();
+                let keys: Vec<Keyed<gbf::WeaponHit>> = idx.weapons.iter().map(|w| Keyed::new(w, &w.name)).collect();
+                search(&keys, q, 25).into_iter().map(|k| (k.item.choice_label(), k.item.granblue_id.clone())).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// GBF character dropdown. Searches the live API once 2+ characters are typed. Before that, shows the
+    /// first 25 cached entries.
+    async fn gbf_char_choices(&self, q: &str) -> Vec<(String, String)> {
+        let trimmed = q.trim();
+        if trimmed.chars().count() >= 2 {
+            return gbf::search_characters(&self.http, &self.gbf_api, trimmed)
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .take(25)
+                .map(|c| (c.choice_label(), c.granblue_id))
+                .collect();
+        }
+        let idx = self.gbf.read().unwrap();
+        idx.chars.iter().take(25).map(|c| (c.choice_label(), c.granblue_id.clone())).collect()
+    }
+
+    /// GBF weapon dropdown. Same rule as `gbf_char_choices`.
+    async fn gbf_weapon_choices(&self, q: &str) -> Vec<(String, String)> {
+        let trimmed = q.trim();
+        if trimmed.chars().count() >= 2 {
+            return gbf::search_weapons(&self.http, &self.gbf_api, trimmed)
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .take(25)
+                .map(|w| (w.choice_label(), w.granblue_id))
+                .collect();
+        }
+        let idx = self.gbf.read().unwrap();
+        idx.weapons.iter().take(25).map(|w| (w.choice_label(), w.granblue_id.clone())).collect()
+    }
+
+    /// `/search` dropdown across every list in `SEARCH_KEYS`. Each list contributes its best hit in turn
+    /// (round-robin), so one big list can't crowd out the rest. Values are "key|value".
+    fn cross_game_choices(&self, q: &str) -> Vec<(String, String)> {
+        let per_key: Vec<(&str, &str, Vec<(String, String)>)> =
+            SEARCH_KEYS.iter().map(|&(key, tag)| (key, tag, self.cached_choices(key, q))).collect();
+        let mut out = Vec::new();
+        for rank in 0..25 {
+            for (key, tag, hits) in &per_key {
+                if let Some((label, value)) = hits.get(rank) {
+                    out.push((format!("{tag} · {label}"), format!("{key}|{value}")));
+                }
+            }
+        }
+        out.truncate(25);
+        out
+    }
+
+    /// `/search`: a dropdown pick arrives as "key|value". Typed text with no pick uses the top suggestion.
+    async fn search_all(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
+        let typed = arg.trim();
+        let pick = match split_pick(typed) {
+            Some((key, value)) => (key.to_string(), value.to_string()),
+            None => {
+                let top = self.cross_game_choices(typed).into_iter().next().and_then(|(_, value)| {
+                    split_pick(&value).map(|(key, value)| (key.to_string(), value.to_string()))
+                });
+                top.ok_or_else(|| format!("No character or weapon matches `{typed}`."))?
+            }
+        };
+        self.lookup(&pick.0, &pick.1).await
+    }
+
+    /// Runs the lookup for one key (a command name, or `weapon/<game>`). `arg` is an id or a name.
+    async fn lookup(&self, key: &str, arg: &str) -> Result<Vec<CreateEmbed>, String> {
+        match key {
+            "servant" => self.servant(arg).await,
+            "nikke" => self.nikke(arg).await,
+            "student" => self.student(arg),
+            "agent" => self.agent(arg).await,
+            "bd2" => self.bd2(arg),
+            "genshin" => self.genshin(arg).await,
+            "hi3" => self.hi3_lookup(arg, false).await,
+            "hsr" => self.hsr(arg).await,
+            "resonator" => self.wuwa(arg).await,
+            "arknights" => self.arknights(arg),
+            "endfield" => self.endfield(arg),
+            "azurlane" => self.azurlane(arg),
+            "nte" => self.nte(arg).await,
+            "limbus" => self.limbus_id(arg).await,
+            "r1999" => self.r1999_char(arg).await,
+            "ptn" => self.ptn_char(arg).await,
+            "pgr" => self.pgr_char(arg).await,
+            "uma" => self.uma_char(arg),
+            "gfl2" => self.gfl2_doll(arg).await,
+            "e7" => self.e7_hero(arg).await,
+            "gbf" => self.gbf_char(arg).await,
+            "weapon/wuwa" => self.wuwa_weapon(arg).await,
+            "weapon/genshin" => self.genshin_weapon(arg).await,
+            "weapon/hi3" => self.hi3_lookup(arg, true).await,
+            "weapon/hsr" => self.hsr_lightcone(arg).await,
+            "weapon/zzz" => self.zzz_wengine(arg).await,
+            "weapon/endfield" => self.endfield_weapon(arg),
+            "weapon/azurlane" => self.azurlane_equip(arg),
+            "weapon/nte" => self.nte_weapon(arg).await,
+            "weapon/limbus" => self.limbus_ego(arg).await,
+            "weapon/r1999" => self.r1999_psychube(arg).await,
+            "weapon/pgr" => self.pgr_weapon(arg).await,
+            "weapon/uma" => self.uma_support(arg),
+            "weapon/gfl2" => self.gfl2_weapon(arg),
+            "weapon/e7" => self.e7_artifact(arg).await,
+            "weapon/gbf" => self.gbf_weapon(arg).await,
+            other => Err(format!("Unknown lookup `{other}`.")),
+        }
+    }
+
     /// HI3 battlesuit or weapon lookup. `weapon` picks which list to search.
     async fn hi3_lookup(&self, arg: &str, weapon: bool) -> Result<Vec<CreateEmbed>, String> {
         let kind = if weapon { "weapon" } else { "battlesuit" };
@@ -3235,5 +3351,15 @@ mod tests {
         assert_eq!(caps[2], 291);
         assert_eq!(caps[4], 958);
         assert!(caps.iter().sum::<usize>() <= 5000);
+    }
+
+    #[test]
+    fn split_pick_accepts_only_known_keys_and_keeps_the_rest_of_the_value() {
+        assert_eq!(split_pick("genshin|1001"), Some(("genshin", "1001")));
+        assert_eq!(split_pick("weapon/wuwa|Ibuki"), Some(("weapon/wuwa", "Ibuki")));
+        // Values may contain '|'; only the first one separates the key.
+        assert_eq!(split_pick("ptn|a|b"), Some(("ptn", "a|b")));
+        assert_eq!(split_pick("nope|x"), None);
+        assert_eq!(split_pick("genshin"), None);
     }
 }

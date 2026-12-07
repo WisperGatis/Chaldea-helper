@@ -55,3 +55,32 @@ pub fn search<'a, T: Searchable>(list: &'a [T], query: &str, limit: usize) -> Ve
     hits.truncate(limit);
     hits
 }
+
+/// Wraps an item that has a display name but no search fields of its own (for example the cached GBF
+/// hits), so the shared `search` can rank it. `item` is handed back from the search results.
+pub struct Keyed<'a, T> {
+    pub item: &'a T,
+    norm: String,
+    words: Vec<String>,
+}
+
+impl<'a, T> Keyed<'a, T> {
+    pub fn new(item: &'a T, name: &str) -> Self {
+        Keyed { item, norm: normalize(name), words: words_of(name) }
+    }
+}
+
+impl<T> Searchable for Keyed<'_, T> {
+    fn words(&self) -> &[String] {
+        &self.words
+    }
+    fn haystack(&self) -> &str {
+        &self.norm
+    }
+    fn name_norm(&self) -> &str {
+        &self.norm
+    }
+    fn order(&self) -> u64 {
+        0
+    }
+}

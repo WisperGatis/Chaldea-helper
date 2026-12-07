@@ -30,6 +30,7 @@ The crate is a single binary, a Discord bot with no library target. `src/main.rs
 Shared pieces:
 - `config.rs` is the only place env vars are read. It includes a small `.env` parser where real environment variables win. It requires only `DISCORD_TOKEN`. `DISCORD_CHANNEL_ID` and `DISCORD_DM_USER_IDS` are optional operator extras.
 - `notify.rs` (`Dest`) delivers an embed to the env channel, the env DM recipients, and every server channel in `guilds.rs` that follows the game. `send(game, embed)` returns `Err` only when every env destination failed, which is what triggers the retry above. Server channels are best-effort.
+- `codes.rs` polls the NIKKE redeem-code feed (`nikke-api.pages.dev/api/codes`) every interval, announces newly active codes, and remembers them in `codes.json`. `/redeem-code` reads the same memory.
 - `guilds.rs` holds per-server `/config` settings (alert channel, ping role, tracked games) in `guilds.json` next to `state.json`. `guild_delete` and `ready` prune servers the bot left.
 
 `/servant` data flow (`commands.rs`, `atlas.rs`, `describe.rs`):

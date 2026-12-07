@@ -1,4 +1,6 @@
 /target
 .env
 state.json
+guilds.json
+codes.json
 data/

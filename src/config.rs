@@ -25,6 +25,8 @@ fn hhmm(name: &str, default: &str) -> Result<u64> {
 /// destinations, then reset reminders and misc.
 pub struct Config {
     pub nikke_check: bool,
+    /// Announce new NIKKE redeem codes from the BlablaLink feed.
+    pub nikke_codes: bool,
     pub nikke_api: String,
     pub schaledb_url: String,
     pub zzz_api: String,
@@ -146,6 +148,7 @@ impl Config {
             // Where state.json lives. The Docker image points this at /data.
             state_path: var("STATE_PATH").unwrap_or_else(|| "state.json".into()).into(),
             nikke_check,
+            nikke_codes: var("NIKKE_CODES").map(|v| v != "false" && v != "0").unwrap_or(true),
             nikke_api: var("NIKKE_API_URL").unwrap_or_else(|| "https://nikke-api.pages.dev".into()).trim_end_matches('/').to_string(),
             schaledb_url: var("SCHALEDB_URL").unwrap_or_else(|| "https://schaledb.com".into()).trim_end_matches('/').to_string(),
             zzz_api: var("ZZZ_API_URL").unwrap_or_else(|| "https://static.nanoka.cc".into()).trim_end_matches('/').to_string(),
