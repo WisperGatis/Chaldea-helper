@@ -1,4 +1,5 @@
 mod arknights;
+mod banners;
 mod atlas;
 mod azurlane;
 mod bd2;

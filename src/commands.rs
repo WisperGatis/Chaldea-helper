@@ -1,4 +1,4 @@
-//! Slash commands (gateway): /search (all games), /servant, /nikke, /student, /agent, /bd2, /genshin, /hi3, /hsr, /resonator, /arknights, /endfield, /azurlane, /nte, /limbus, /r1999, /pgr, /uma, /gfl2, /e7, /gbf, /weapon, /tier-list, /patch-notes and /events.
+//! Slash commands (gateway): /search (all games), /servant, /nikke, /student, /agent, /bd2, /genshin, /hi3, /hsr, /resonator, /arknights, /endfield, /azurlane, /nte, /limbus, /r1999, /pgr, /uma, /gfl2, /e7, /gbf, /weapon, /tier-list, /patch-notes, /events and /banner.
 use crate::arknights::{ArknightsEntry, ArknightsView};
 use crate::atlas::{self, Ability, ServantEntry, ServantView};
 use crate::azurlane::{AzurLaneIndex, EquipView, ShipView};
@@ -441,6 +441,13 @@ impl EventHandler for Handler {
         let events_cmd = CreateCommand::new("events")
             .description("Events running right now (FGO JP, Arknights)")
             .add_option(events_game);
+        let mut banner_game = CreateCommandOption::new(CommandOptionType::String, "game", "Game").required(true);
+        for (key, name) in crate::banners::choices() {
+            banner_game = banner_game.add_string_choice(name, key);
+        }
+        let banner_cmd = CreateCommand::new("banner")
+            .description("Current gacha banners and when each one ends")
+            .add_option(banner_game);
         // Server settings. Only members with Manage Server can use it, and it doesn't work in DMs.
         let mut game_option = CreateCommandOption::new(CommandOptionType::String, "game", "Game").required(true);
         for (key, label) in guilds::GAMES {
@@ -475,7 +482,7 @@ impl EventHandler for Handler {
                 cmd, nikke_cmd, student_cmd, agent_cmd, bd2_cmd, genshin_cmd, hi3_cmd, hsr_cmd, resonator_cmd,
                 arknights_cmd, endfield_cmd, azurlane_cmd, nte_cmd, limbus_cmd, r1999_cmd, ptn_cmd, pgr_cmd,
                 uma_cmd, gfl2_cmd, e7_cmd, gbf_cmd, weapon_cmd, search_cmd, tierlist_cmd, patch_cmd, config_cmd, redeem_cmd,
-                events_cmd,
+                events_cmd, banner_cmd,
             ],
         )
         .await
@@ -562,6 +569,23 @@ impl EventHandler for Handler {
                 };
                 if let Err(e) = cmd.edit_response(&ctx.http, edit).await {
                     warn!("redeem-code reply failed: {e:#}");
+                }
+            }
+            // /banner fetches the wiki's banner list, so it is deferred while the request runs.
+            Interaction::Command(cmd) if cmd.data.name == "banner" => {
+                if cmd.defer(&ctx.http).await.is_err() {
+                    return;
+                }
+                let game = cmd.data.options().iter().find_map(|o| match o.value {
+                    ResolvedValue::String(s) => Some(s.to_string()),
+                    _ => None,
+                });
+                let edit = match crate::banners::embed_for(&self.http, game.as_deref().unwrap_or("")).await {
+                    Ok(embed) => EditInteractionResponse::new().embed(embed),
+                    Err(msg) => EditInteractionResponse::new().content(msg),
+                };
+                if let Err(e) = cmd.edit_response(&ctx.http, edit).await {
+                    warn!("banner reply failed: {e:#}");
                 }
             }
             // /events reads the cache the poller saved, so it needs no network. Still deferred, since the file read is async.

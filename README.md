@@ -38,7 +38,7 @@ Games covered now (`EVENT_GAMES`, default `fgo,arknights`):
 
 Event data is cached in `events.json`, next to `state.json`. The first fetch for a game records what is already running without announcing it, so a restart doesn't spam. Upcoming events still alert when they start. The bot checks on its poll interval, so a start alert can arrive up to one interval late. Event times are shown in each reader's timezone.
 
-Not covered yet: banner schedules (dates and pity) for every game, maintenance windows for games other than the four above, and "last day to spend event currency" alerts. Those need a schedule source per game.
+Not covered yet: dated banner schedules for Zenless Zone Zero and Honkai Impact 3rd (see `/banner`, which covers Genshin and HSR), maintenance windows for games other than the four above, and "last day to spend event currency" alerts. Those need a schedule source per game.
 
 ## Maintenance and banner alerts (Genshin, HSR, ZZZ, HI3)
 
@@ -244,6 +244,14 @@ Shows the latest official patch / update announcement for a game, plus links to 
 | Link only (no open feed found) | FGO, NIKKE, Brown Dust 2, Arknights, Azur Lane |
 
 The Steam and HoYoLAB posts are quoted from the official announcement, truncated, with a link to the full text. To add a game, add a row to `GAMES` in `src/patchnotes.rs`. Discord allows at most 25 choices. Run `cargo test live_every_game -- --ignored --nocapture` to check every feed.
+
+## `/banner <game>`
+
+Lists the gacha banners running right now, grouped by game version, with the day each period ends and how many days are left. Games: `genshin` and `hsr`.
+
+The data comes from the community wikis (Genshin Impact Wiki and Honkai: Star Rail Wiki on Fandom), from their banner list pages (`Wish/List` and `Warp/List`). The bot fetches them when you run the command, with no key needed. Dates are the day the wiki lists. The exact reset hour may differ, so the footer says to check in game.
+
+Not offered yet: Zenless Zone Zero and Honkai Impact 3rd. Their wikis don't list current banners with dates on a page the bot can read. Their official banner posts (see *Maintenance and banner alerts*) do alert, but they don't carry the dates in text.
 
 ## `/tier-list <game>`
 
