@@ -1,7 +1,9 @@
-//! Maintenance and banner alerts from HoYoLAB's official Notices feed (Genshin Impact, Honkai: Star Rail).
+//! Maintenance and banner alerts from HoYoLAB's official Notices feed (Genshin Impact, Honkai: Star Rail,
+//! Zenless Zone Zero, Honkai Impact 3rd).
 //!
 //! A new post alerts when its title mentions maintenance, a warp (HSR's banner posts are titled
-//! "Event Warp: Phase I/II") or a banner. The first fetch for a game only records what is
+//! "Event Warp: Phase I/II") or a banner. Each game can add its own banner words: ZZZ calls its banners
+//! "Channels" and "Signal Search". The first fetch for a game only records what is
 //! already there, so a restart doesn't spam. Seen post links are kept in `notices.json`, next to
 //! `state.json`. A post is marked seen only after its alert is delivered, so a failed send is retried.
 use crate::{events::now, notify::Dest, patchnotes};
@@ -15,12 +17,19 @@ use tracing::{error, warn};
 const MAX_AGE: i64 = 7 * 86_400;
 /// Seen links kept per game. HoYoLAB's feed returns 30 posts, so this is well above what the feed can show.
 const KEEP: usize = 200;
-/// Lowercase title words that make a post worth an alert.
+/// Lowercase title words that make a post worth an alert, for every game.
 const KEYWORDS: [&str; 3] = ["maintenance", "warp", "banner"];
 
-/// Games with notice alerts: (key, label used in alerts, HoYoLAB `gids`).
+/// Games with notice alerts: (key, label used in alerts, HoYoLAB `gids`, extra lowercase title words).
 /// Labels must match `guilds::GAMES`, which is how each server's channel is picked.
-pub const GAMES: [(&str, &str, u32); 2] = [("genshin", "Genshin Impact", 2), ("hsr", "Honkai: Star Rail", 6)];
+/// The HoYoLAB ids were checked against the live feed: 1 = Honkai Impact 3rd, 2 = Genshin Impact,
+/// 6 = Honkai: Star Rail, 8 = Zenless Zone Zero.
+pub const GAMES: [(&str, &str, u32, &[&str]); 4] = [
+    ("genshin", "Genshin Impact", 2, &[]),
+    ("hsr", "Honkai: Star Rail", 6, &[]),
+    ("zzz", "Zenless Zone Zero", 8, &["channel", "signal search"]),
+    ("hi3", "Honkai Impact 3rd", 1, &[]),
+];
 
 /// On-disk record: per game key, the post links already handled.
 #[derive(Default, Serialize, Deserialize)]
@@ -47,10 +56,10 @@ impl NoticeCache {
     }
 }
 
-/// True when a post title is one we alert on.
-fn is_alert_title(title: &str) -> bool {
+/// True when a post title is one we alert on: a shared keyword, or one of the game's own extra words.
+fn is_alert_title(title: &str, extra: &[&str]) -> bool {
     let lower = title.to_lowercase();
-    KEYWORDS.iter().any(|k| lower.contains(k))
+    KEYWORDS.iter().chain(extra).any(|k| lower.contains(k))
 }
 
 /// Checks every game's notices once and alerts on new relevant posts. Errors are logged and retried on the next tick.
@@ -58,7 +67,7 @@ pub async fn tick(http: &reqwest::Client, dest: &Dest, cache: &mut NoticeCache, 
     let now = now();
     let mut dirty = false;
 
-    for &(key, label, gid) in &GAMES {
+    for &(key, label, gid, extra) in &GAMES {
         let posts = match patchnotes::hoyolab(http, gid).await {
             Ok(p) => p,
             Err(e) => {
@@ -80,7 +89,7 @@ pub async fn tick(http: &reqwest::Client, dest: &Dest, cache: &mut NoticeCache, 
             if seen.contains(&p.url) {
                 continue;
             }
-            if is_alert_title(&p.title) && now - p.time <= MAX_AGE {
+            if is_alert_title(&p.title, extra) && now - p.time <= MAX_AGE {
                 let embed = alert_embed(label, p);
                 if let Err(e) = dest.send(label, embed).await {
                     // Stop here and keep this post unseen, so it is retried on the next tick.
@@ -124,11 +133,31 @@ mod tests {
 
     #[test]
     fn alerts_only_on_maintenance_and_banner_titles() {
-        assert!(is_alert_title("Version 7.2 Update Maintenance Preview"));
-        assert!(is_alert_title("Version 4.7 Event Warp: Phase I"));
-        assert!(is_alert_title("Limited Banner Update"));
-        assert!(!is_alert_title("Wishpower UP! Down with Voracity!"));
-        assert!(!is_alert_title("Beware of Phishing Websites"));
-        assert!(!is_alert_title("Version 4.7 Store Update"));
+        assert!(is_alert_title("Version 7.2 Update Maintenance Preview", &[]));
+        assert!(is_alert_title("Version 4.7 Event Warp: Phase I", &[]));
+        assert!(is_alert_title("Limited Banner Update", &[]));
+        assert!(!is_alert_title("Wishpower UP! Down with Voracity!", &[]));
+        assert!(!is_alert_title("Beware of Phishing Websites", &[]));
+        assert!(!is_alert_title("Version 4.7 Store Update", &[]));
+    }
+
+    #[test]
+    fn zzz_channels_and_signal_search_alert() {
+        let zzz = GAMES.iter().find(|g| g.0 == "zzz").unwrap().3;
+        assert!(is_alert_title("V3.4 Limited-Time Channels", zzz));
+        assert!(is_alert_title("Signal Search Revamp", zzz));
+        assert!(!is_alert_title("V3.4 Limited-Time Channels", &[]));
+        assert!(!is_alert_title("\"Speak Your Mind Tea Party!\" Event Details", zzz));
+    }
+
+    #[test]
+    fn keys_and_labels_are_unique_and_match_guilds() {
+        let mut keys: Vec<_> = GAMES.iter().map(|g| g.0).collect();
+        keys.sort();
+        keys.dedup();
+        assert_eq!(keys.len(), GAMES.len());
+        for (_, label, _, _) in GAMES {
+            assert!(crate::guilds::GAMES.iter().any(|(_, l)| *l == label), "{label} missing from guilds::GAMES");
+        }
     }
 }

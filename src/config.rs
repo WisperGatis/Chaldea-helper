@@ -63,7 +63,7 @@ pub struct Config {
     pub event_alerts: bool,
     /// Games with event alerts, by key from `events::GAMES` (for example "fgo", "arknights").
     pub event_games: Vec<String>,
-    /// Maintenance and banner alerts from HoYoLAB notices (`notices.rs`).
+    /// Maintenance and banner alerts from HoYoLAB notices for Genshin, HSR, ZZZ and HI3 (`notices.rs`).
     pub notice_alerts: bool,
     pub state_path: PathBuf,
     pub ping_role_id: Option<u64>,

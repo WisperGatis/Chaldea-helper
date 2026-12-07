@@ -14,7 +14,7 @@ When a version changes, the bot posts an embed in your channel (optionally pingi
 ## `/config` — per-server settings (Manage Server required)
 Each server can choose where its alerts go and which games it follows, without touching the bot's `.env`.
 - **`/config channel [channel]`** — send this server's alerts to a channel (defaults to the current one)
-- **`/config track <game>`** — start alerts for `FGO JP`, `NIKKE`, `Arknights`, `Genshin` or `HSR` (updates, events, notices and resets where the game has them)
+- **`/config track <game>`** — start alerts for `FGO JP`, `NIKKE`, `Arknights`, `Genshin`, `HSR`, `ZZZ` or `HI3` (updates, events, notices/banners and resets where the game has them)
 - **`/config untrack <game>`** — stop alerts for a game
 - **`/config ping [role]`** — mention a role in this server's alerts (leave the role empty to clear)
 - **`/config show`** — show the alert channel, ping role and tracked games
@@ -38,15 +38,17 @@ Games covered now (`EVENT_GAMES`, default `fgo,arknights`):
 
 Event data is cached in `events.json`, next to `state.json`. The first fetch for a game records what is already running without announcing it, so a restart doesn't spam. Upcoming events still alert when they start. The bot checks on its poll interval, so a start alert can arrive up to one interval late. Event times are shown in each reader's timezone.
 
-Not covered yet: banners and maintenance windows for games other than Genshin and HSR, and "last day to spend event currency" alerts. Those need a schedule source per game.
+Not covered yet: banner schedules (dates and pity) for every game, maintenance windows for games other than the four above, and "last day to spend event currency" alerts. Those need a schedule source per game.
 
-## Maintenance and banner alerts (Genshin, HSR)
+## Maintenance and banner alerts (Genshin, HSR, ZZZ, HI3)
 
-The bot reads HoYoLAB's official Notices feed for Genshin Impact and Honkai: Star Rail. A new post alerts the channels that follow the game when its title mentions **maintenance**, a **warp** (HSR's banner posts are titled "Event Warp: Phase I/II") or a **banner**. Each alert links to the notice.
+The bot reads HoYoLAB's official Notices feed for Genshin Impact, Honkai: Star Rail, Zenless Zone Zero and Honkai Impact 3rd. A new post alerts the channels that follow the game when its title mentions **maintenance**, a **warp** (HSR's banner posts are titled "Event Warp: Phase I/II"), a **banner**, or, for ZZZ only, a **channel** ("V3.4 Limited-Time Channels") or **signal search**. Each alert links to the notice.
+
+The HI3 "warp" keyword also matches its update announcements (for example "Flickers of a Spacetime Warp v8.3 Update Announcement"), so those can alert too.
 
 The first check after startup only records the current posts, so nothing is sent for old notices. Posts older than seven days are never alerted on. Seen links are kept in `notices.json`, next to `state.json`.
 
-Set `NOTICE_ALERTS=false` to turn this off (default `true`). Other games' banners and maintenance aren't covered yet; see the note above.
+Set `NOTICE_ALERTS=false` to turn this off (default `true`). Other HoYoverse games (such as Tears of Themis) are not covered yet.
 
 Set `EVENT_ALERTS=false` to turn all of this off. `FGO_EVENTS` still works as the older name. The old `fgo_events.json` is read once to carry over state, after which it can be deleted.
 
@@ -100,7 +102,7 @@ cp .env.example .env   # then edit it
 | `ENABLE_COMMANDS` | no | Default `true`. Enables `/search`, `/ptn`, `/servant`, `/nikke`, `/student`, `/agent`, `/bd2`, `/genshin`, `/hi3`, `/hsr`, `/resonator`, `/arknights`, `/endfield`, `/azurlane`, `/nte`, `/weapon`, `/tier-list`, `/patch-notes`, `/events` and `/config` (keeps a gateway connection open) |
 | `NIKKE_CHECK` | no | Default `true` |
 | `EVENT_ALERTS`, `EVENT_GAMES` | no | Default `true` and `fgo,arknights`. Event start and ending-soon alerts, see *Event alerts and `/events`* |
-| `NOTICE_ALERTS` | no | Default `true`. Genshin and HSR maintenance and banner alerts, see *Maintenance and banner alerts* |
+| `NOTICE_ALERTS` | no | Default `true`. Genshin, HSR, ZZZ and HI3 maintenance and banner alerts, see *Maintenance and banner alerts* |
 | `NIKKE_API_URL` | no | Default `https://nikke-api.pages.dev` (data source for `/nikke`) |
 | `SCHALEDB_URL` | no | Default `https://schaledb.com` (data source for `/student`) |
 | `ZZZ_API_URL` | no | Default `https://static.nanoka.cc` (data source for `/agent` & `/weapon zzz`) |

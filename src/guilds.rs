@@ -6,12 +6,14 @@ use std::{collections::{BTreeMap, BTreeSet}, path::{Path, PathBuf}};
 
 /// Games a server can follow: (key used in commands and saved JSON, label used in alerts).
 /// Labels must match the `game` / `name` values sent by sources.rs, config.rs and events.rs.
-pub const GAMES: [(&str, &str); 5] = [
+pub const GAMES: [(&str, &str); 7] = [
     ("fgo", "FGO JP"),
     ("nikke", "NIKKE"),
     ("arknights", "Arknights"),
     ("genshin", "Genshin Impact"),
     ("hsr", "Honkai: Star Rail"),
+    ("zzz", "Zenless Zone Zero"),
+    ("hi3", "Honkai Impact 3rd"),
 ];
 
 pub fn label_for_key(key: &str) -> Option<&'static str> {
