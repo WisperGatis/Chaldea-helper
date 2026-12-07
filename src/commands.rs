@@ -504,6 +504,21 @@ impl EventHandler for Handler {
         }
     }
 
+    /// Fired for every server the bot is in when the gateway connects (`is_new` is false or missing) and
+    /// again when the bot is invited to a new server (`is_new` is true). Only the new-invite case gets a
+    /// setup hint, posted to the server's system channel so admins know what to run next.
+    async fn guild_create(&self, ctx: Context, guild: Guild, is_new: Option<bool>) {
+        if is_new != Some(true) {
+            return;
+        }
+        let Some(channel) = guild.system_channel_id else { return };
+        let text = "Thanks for adding **Chaldea Helper**! Alerts stay off until a member with **Manage Server** sets them up:\n\
+            `/config channel` (where alerts go), `/config track <game>` (fgo, nikke, arknights, genshin, hsr), and optionally `/config ping` (a role to mention).";
+        if let Err(e) = channel.send_message(&ctx.http, CreateMessage::new().content(text)).await {
+            warn!("could not post setup hint in server {}: {e:#}", guild.id);
+        }
+    }
+
     async fn interaction_create(&self, ctx: Context, i: Interaction) {
         match i {
             Interaction::Autocomplete(ac) => {

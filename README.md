@@ -73,12 +73,14 @@ The bot is one Discord application, so every server installs the same bot with a
 https://discord.com/oauth2/authorize?client_id=APP_ID&scope=bot+applications.commands&permissions=18432
 ```
 
-`18432` grants Send Messages and Embed Links. Then, in the server, a member with **Manage Server** runs `/config channel`, `/config track fgo`, `/config track nikke` or `/config track arknights`, and optionally `/config ping`. If the bot is removed from a server, its settings are deleted.
+`18432` grants Send Messages and Embed Links. When the bot joins, it posts a short setup hint in the server's system channel. Then, in the server, a member with **Manage Server** runs `/config channel`, `/config track fgo`, `/config track nikke`, `/config track arknights`, `/config track genshin` or `/config track hsr`, and optionally `/config ping`. Commands are registered globally, so they work in every server the bot is in without per-server setup. If the bot is removed from a server, its settings are deleted.
+
+To make the bot installable by anyone, enable **Guild Install** in the Developer Portal under **Installation** with the scopes `bot` and `applications.commands` and the permissions above. The invite link above is then the install link.
 
 ## Setup
 
 1. Create an application at <https://discord.com/developers/applications>, add a **Bot**, copy its token.
-2. Invite it to your server with the `bot` scope and **Send Messages** + **Embed Links** permissions.
+2. Invite it to your server with the `bot` and `applications.commands` scopes and **Send Messages** + **Embed Links** permissions (see [Adding the bot to a server](#adding-the-bot-to-a-server)).
 3. Enable Developer Mode in Discord, right-click the target channel → **Copy Channel ID**.
 4. Configure:
 
@@ -286,8 +288,11 @@ CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc cargo build --release --targe
 **Docker**
 ```bash
 docker build -t chaldea-helper .   # builds for whatever CPU you're on
-docker run -d --restart unless-stopped --env-file .env -v chaldea-data:/data chaldea-helper
+docker run -d --name chaldea-helper --restart unless-stopped --env-file .env -v chaldea-data:/data chaldea-helper
 ```
+- The image runs as a non-root user. All state (`state.json`, `guilds.json`, `codes.json`, event and notice caches) is in `/data`, so keep the `-v` volume to keep per-server settings across restarts and upgrades.
+- `.env` is not copied into the image (see `.dockerignore`). Pass secrets with `--env-file` or `-e`.
+- To upgrade: `docker build -t chaldea-helper . && docker rm -f chaldea-helper`, then run the `docker run` command again. The volume is reused.
 Multi-arch image (x86-64 + ARM64 + ARMv7) in one go:
 ```bash
 docker buildx build --platform linux/amd64,linux/arm64,linux/arm/v7 -t chaldea-helper .
