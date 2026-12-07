@@ -4,8 +4,8 @@ A 24/7 Discord bot written in Rust that tells you when a **Fate/Grand Order JP**
 
 It watches these every *X* hours:
 
-1. **BlackMod APK page**: the (unusual) source this bot was built for. You give it the page URL plus a regex that pulls the version out of the HTML.
-2. **Atlas Academy `/info`** (on by default): the official JP app and master-data version, so you know the real game moved too.
+1. **FGO JP (App Store)** (on by default): store version and release notes from Apple's public lookup API (`com.aniplex.fategrandorder`, JP store).
+2. **Atlas Academy `/info`** (on by default): the official JP master-data version, so you know when the game's data updates too.
 
 3. **NIKKE (global/NA)**: store version and release notes from Apple's public lookup API (on by default).
 
@@ -93,8 +93,8 @@ cp .env.example .env   # then edit it
 | `DISCORD_TOKEN` | yes | Bot token |
 | `DISCORD_CHANNEL_ID` | no | Optional extra channel that gets every alert (for the operator). Servers normally set their own channel with `/config channel`. |
 | `DISCORD_DM_USER_IDS` | no | Optional comma-separated user IDs to DM every alert (right-click yourself → Copy User ID). You must share a server with the bot and allow DMs from server members. |
-| `BLACKMOD_URL` | one of these two | Page listing the FGO JP mod APK |
-| `BLACKMOD_VERSION_REGEX` | no | Regex, **first capture group** = version. Default matches `Version 2.x.x`. Check it against the real page! |
+| `FGO_CHECK` | no | Default `true`. Watch the official FGO JP App Store listing via Apple's lookup API |
+| `FGO_BUNDLE_ID`, `FGO_STORE_COUNTRY` | no | Default `com.aniplex.fategrandorder` and `jp` |
 | `CHECK_INTERVAL_HOURS` | no | Default `3` (decimals OK) |
 | `ATLAS_CHECK` | no | Default `true` |
 | `ENABLE_COMMANDS` | no | Default `true`. Enables `/search`, `/ptn`, `/servant`, `/nikke`, `/student`, `/agent`, `/bd2`, `/genshin`, `/hi3`, `/hsr`, `/resonator`, `/arknights`, `/endfield`, `/azurlane`, `/nte`, `/weapon`, `/tier-list`, `/patch-notes`, `/events` and `/config` (keeps a gateway connection open) |

@@ -54,8 +54,9 @@ pub struct Config {
     pub token: String,
     pub channel_id: Option<u64>,
     pub dm_user_ids: Vec<u64>,
-    pub blackmod_url: Option<String>,
-    pub blackmod_regex: String,
+    pub fgo_check: bool,
+    pub fgo_bundle_id: String,
+    pub fgo_country: String,
     pub interval: Duration,
     pub atlas_check: bool,
     /// Start and ending-soon alerts for dated events (`events.rs`).
@@ -114,11 +115,11 @@ impl Config {
         // FGO_EVENTS is the older name for the same switch, so it still works.
         let event_alerts = var("EVENT_ALERTS").or_else(|| var("FGO_EVENTS")).map(|v| v != "false" && v != "0").unwrap_or(true);
         let notice_alerts = var("NOTICE_ALERTS").map(|v| v != "false" && v != "0").unwrap_or(true);
-        let blackmod_url = var("BLACKMOD_URL");
+        let fgo_check = var("FGO_CHECK").map(|v| v != "false" && v != "0").unwrap_or(true);
         let nikke_check = var("NIKKE_CHECK").map(|v| v != "false" && v != "0").unwrap_or(true);
         // Refuse to start with nothing to watch, since the poller would do nothing useful.
-        if blackmod_url.is_none() && !atlas_check && !nikke_check {
-            bail!("Nothing to watch: set BLACKMOD_URL, ATLAS_CHECK=true or NIKKE_CHECK=true");
+        if !fgo_check && !atlas_check && !nikke_check {
+            bail!("Nothing to watch: set FGO_CHECK=true, ATLAS_CHECK=true or NIKKE_CHECK=true");
         }
         // Build the list of daily-reset games. Each one's time can be moved with its own env var.
         let mut reset_games = Vec::new();
@@ -156,9 +157,9 @@ impl Config {
             token,
             channel_id,
             dm_user_ids,
-            blackmod_url,
-            blackmod_regex: var("BLACKMOD_VERSION_REGEX")
-                .unwrap_or_else(|| r"[Vv]ersion[^0-9]{0,20}(\d+\.\d+\.\d+)".into()),
+            fgo_check,
+            fgo_bundle_id: var("FGO_BUNDLE_ID").unwrap_or_else(|| "com.aniplex.fategrandorder".into()),
+            fgo_country: var("FGO_STORE_COUNTRY").unwrap_or_else(|| "jp".into()),
             // CHECK_INTERVAL_HOURS may be fractional (e.g. 0.5); convert to a Duration.
             interval: Duration::from_secs_f64(hours * 3600.0),
             atlas_check,

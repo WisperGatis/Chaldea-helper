@@ -36,7 +36,6 @@ mod zzz;
 
 use anyhow::Result;
 use config::Config;
-use regex::Regex;
 use serenity::builder::{CreateEmbed, CreateEmbedFooter};
 use sources::Observation;
 use state::State;
@@ -537,7 +536,7 @@ async fn refresh_gbf(http: reqwest::Client, base: String, out: Arc<RwLock<gbf::G
     }
 }
 
-/// Runs the update poller. If it fails at startup (bad regex, etc.) it logs and exits,
+/// Runs the update poller. If it fails at startup it logs and exits,
 /// but the bot and the reset reminders keep running.
 async fn poll_loop(cfg: Arc<Config>, http: reqwest::Client, dest: Arc<notify::Dest>) {
     if let Err(e) = poll_inner(&cfg, &http, &dest).await {
@@ -548,8 +547,6 @@ async fn poll_loop(cfg: Arc<Config>, http: reqwest::Client, dest: Arc<notify::De
 /// The update-check loop. Every `interval` it checks each enabled source, compares the
 /// version against `state.json`, and posts an embed when a version has changed.
 async fn poll_inner(cfg: &Config, http: &reqwest::Client, dest: &notify::Dest) -> Result<()> {
-    // Compile the BlackMod version regex once; it's reused on every tick.
-    let re = Regex::new(&cfg.blackmod_regex)?;
     // Last-seen versions. A missing file is fine: the first run just records baselines.
     let mut state = State::load(&cfg.state_path).await;
     // The event cache sits next to state.json. The FGO-only file from before is read once, on upgrade.
@@ -568,10 +565,10 @@ async fn poll_inner(cfg: &Config, http: &reqwest::Client, dest: &notify::Dest) -
         // Collect what we can see this tick. A failing source is logged and skipped;
         // it never stops the other sources from being checked.
         let mut seen: Vec<Observation> = Vec::new();
-        if let Some(url) = &cfg.blackmod_url {
-            match sources::blackmod(http, url, &re).await {
+        if cfg.fgo_check {
+            match sources::fgo_jp_store(http, &cfg.fgo_bundle_id, &cfg.fgo_country).await {
                 Ok(o) => seen.push(o),
-                Err(e) => warn!("blackmod check failed: {e:#}"),
+                Err(e) => warn!("fgo store check failed: {e:#}"),
             }
         }
         if cfg.atlas_check {

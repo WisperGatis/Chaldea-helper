@@ -20,7 +20,7 @@ Cross-compiling for the Pi targets needs the GNU cross linkers, which are alread
 
 The crate is a single binary, a Discord bot with no library target. `src/main.rs` starts three independent tasks:
 
-1. **`poll_loop`** (`main.rs`) runs on a fixed interval (`CHECK_INTERVAL_HOURS`). Each tick it fetches every enabled source (`sources.rs`: BlackMod page regex, Atlas `/info`, iTunes lookup for NIKKE). Each result is an `Observation` with a `source` string. The loop compares each observation's version with `state.json` (`state.rs`, a `HashMap<source, version>`).
+1. **`poll_loop`** (`main.rs`) runs on a fixed interval (`CHECK_INTERVAL_HOURS`). Each tick it fetches every enabled source (`sources.rs`: iTunes lookup for FGO JP, Atlas `/info`, iTunes lookup for NIKKE). Each result is an `Observation` with a `source` string. The loop compares each observation's version with `state.json` (`state.rs`, a `HashMap<source, version>`).
    - First sighting of a source records a baseline and sends nothing.
    - A changed version sends an embed. If sending fails, the state is not saved, so the next tick retries.
    - A source's `source` string is its state key. Renaming it resets its baseline and causes a silent re-baseline, so don't rename it casually.

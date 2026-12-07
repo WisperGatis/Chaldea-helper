@@ -1,5 +1,4 @@
 use anyhow::{anyhow, Context, Result};
-use regex::Regex;
 use reqwest::Client;
 
 /// One thing we looked up this tick. `version` is the string we compare against state.json;
@@ -27,38 +26,15 @@ pub fn client() -> Result<Client> {
         .build()?)
 }
 
-/// Scrape the BlackMod page: first capture group of `re` is the version.
-pub async fn blackmod(http: &Client, url: &str, re: &Regex) -> Result<Observation> {
-    let body = http.get(url).send().await?.error_for_status()?.text().await?;
-    let version = re
-        .captures(&body)
-        .and_then(|c| c.get(1))
-        .map(|m| m.as_str().to_string())
-        .ok_or_else(|| anyhow!("version regex matched nothing on {url} (page layout changed?)"))?;
-    Ok(Observation { game: "FGO JP", source: "BlackMod APK", notes: None, version, link: Some(url.to_string()) })
-}
-
-/// Atlas Academy's public API: JP app version + master data version.
-pub async fn atlas_jp(http: &Client) -> Result<Observation> {
-    let v: serde_json::Value = http
-        .get("https://api.atlasacademy.io/info")
-        .send().await?.error_for_status()?
-        .json().await.context("atlas /info was not JSON")?;
-    let jp = v.get("JP").ok_or_else(|| anyhow!("no JP key in atlas /info"))?;
-    let app = jp.get("appVer").and_then(|x| x.as_str()).unwrap_or("?");
-    let data = jp.get("dataVer").map(|x| x.to_string()).unwrap_or_else(|| "?".into());
-    Ok(Observation {
-        game: "FGO JP",
-        notes: None,
-        source: ATLAS_JP_SOURCE,
-        version: format!("app {app} / data {data}"),
-        link: Some("https://apps.atlasacademy.io/db/JP/".into()),
-    })
-}
-
-/// Apple's public lookup API: current store version + release notes (works for NIKKE global/NA).
+/// Apple's public lookup API: current store version + release notes.
 /// `bundle_id` identifies the app; `country` picks which regional App Store to ask.
-pub async fn nikke_store(http: &Client, bundle_id: &str, country: &str) -> Result<Observation> {
+async fn app_store(
+    http: &Client,
+    game: &'static str,
+    source: &'static str,
+    bundle_id: &str,
+    country: &str,
+) -> Result<Observation> {
     let v: serde_json::Value = http
         .get("https://itunes.apple.com/lookup")
         .query(&[("bundleId", bundle_id), ("country", country)])
@@ -67,16 +43,90 @@ pub async fn nikke_store(http: &Client, bundle_id: &str, country: &str) -> Resul
     let r = v["results"].get(0).ok_or_else(|| anyhow!("no app found for bundle id {bundle_id} in store '{country}'"))?;
     let version = r["version"].as_str().ok_or_else(|| anyhow!("no version in iTunes result"))?.to_string();
     Ok(Observation {
-        game: "NIKKE",
-        source: "NIKKE (NA, App Store)",
+        game,
+        source,
         version,
         notes: r["releaseNotes"].as_str().map(String::from),
         link: r["trackViewUrl"].as_str().map(String::from),
     })
 }
 
+/// Official FGO JP App Store listing via Apple's public lookup API.
+pub async fn fgo_jp_store(http: &Client, bundle_id: &str, country: &str) -> Result<Observation> {
+    app_store(http, "FGO JP", "FGO JP (App Store)", bundle_id, country).await
+}
+
+/// Atlas Academy's public API: JP master data version.
+pub async fn atlas_jp(http: &Client) -> Result<Observation> {
+    let v: serde_json::Value = http
+        .get("https://api.atlasacademy.io/info")
+        .send().await?.error_for_status()?
+        .json().await.context("atlas /info was not JSON")?;
+    let jp = v.get("JP").ok_or_else(|| anyhow!("no JP key in atlas /info"))?;
+    let version = atlas_version(jp);
+    Ok(Observation {
+        game: "FGO JP",
+        notes: None,
+        source: ATLAS_JP_SOURCE,
+        version,
+        link: Some("https://apps.atlasacademy.io/db/JP/".into()),
+    })
+}
+
+fn atlas_version(jp: &serde_json::Value) -> String {
+    let app = jp.get("appVer").and_then(|x| x.as_str());
+    let data = jp.get("dataVer").map(|x| x.to_string());
+    match (app, data.as_deref()) {
+        (Some(a), Some(d)) => format!("app {a} / data {d}"),
+        _ => match (
+            jp.get("hash").and_then(|x| x.as_str()),
+            jp.get("timestamp").and_then(|x| x.as_i64()),
+        ) {
+            (Some(h), Some(ts)) => format!("{} (ts {ts})", &h[..h.len().min(8)]),
+            (Some(h), None) => h[..h.len().min(8)].to_string(),
+            _ => format!("app {} / data {}", app.unwrap_or("?"), data.as_deref().unwrap_or("?")),
+        },
+    }
+}
+
+/// Official NIKKE (global/NA) App Store listing via Apple's public lookup API.
+pub async fn nikke_store(http: &Client, bundle_id: &str, country: &str) -> Result<Observation> {
+    app_store(http, "NIKKE", "NIKKE (NA, App Store)", bundle_id, country).await
+}
+
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
+    #[test]
+    fn atlas_version_handles_hash_and_app_ver() {
+        assert_eq!(
+            super::atlas_version(&json!({"hash": "abcdef1234567890", "timestamp": 1700000000})),
+            "abcdef12 (ts 1700000000)"
+        );
+        assert_eq!(
+            super::atlas_version(&json!({"appVer": "2.100.0", "dataVer": 42})),
+            "app 2.100.0 / data 42"
+        );
+    }
+
+    #[tokio::test]
+    #[ignore] // network: cargo test -- --ignored --nocapture
+    async fn live_fgo_jp_store() {
+        let o = super::fgo_jp_store(&super::client().unwrap(), "com.aniplex.fategrandorder", "jp").await.unwrap();
+        println!("{} {} {:?}", o.source, o.version, o.link);
+        assert!(!o.version.is_empty());
+    }
+
+    #[tokio::test]
+    #[ignore] // network: cargo test -- --ignored --nocapture
+    async fn live_atlas_jp() {
+        let o = super::atlas_jp(&super::client().unwrap()).await.unwrap();
+        println!("{} {} {:?}", o.source, o.version, o.link);
+        assert!(!o.version.is_empty());
+        assert!(!o.version.contains('?'));
+    }
+
     #[tokio::test]
     #[ignore] // network: cargo test -- --ignored --nocapture
     async fn live_nikke() {
