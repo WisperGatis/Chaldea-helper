@@ -31,25 +31,25 @@ use tracing::{info, warn};
 /// Every list `/search` covers, as (lookup key, label shown in its dropdown). Keys match `Handler::lookup`.
 const SEARCH_KEYS: &[(&str, &str)] = &[
     ("servant", "FGO servant"),
-    ("nikke", "NIKKE"),
-    ("student", "Blue Archive"),
+    ("nikke", "NIKKE Nikke"),
+    ("student", "Blue Archive student"),
     ("agent", "ZZZ agent"),
-    ("bd2", "Brown Dust 2"),
-    ("genshin", "Genshin"),
+    ("bd2", "Brown Dust 2 character"),
+    ("genshin", "Genshin character"),
     ("hi3", "HI3 battlesuit"),
-    ("hsr", "HSR"),
-    ("resonator", "WuWa resonator"),
-    ("arknights", "Arknights"),
+    ("hsr", "HSR character"),
+    ("resonator", "WuWa Resonator"),
+    ("arknights", "Arknights operator"),
     ("endfield", "Endfield operator"),
-    ("azurlane", "Azur Lane"),
-    ("nte", "NTE"),
-    ("limbus", "Limbus"),
-    ("ptn", "Path to Nowhere"),
-    ("r1999", "Reverse: 1999"),
-    ("pgr", "PGR construct"),
+    ("azurlane", "Azur Lane shipgirl"),
+    ("nte", "NTE Esper"),
+    ("limbus", "Limbus Identity"),
+    ("ptn", "Path to Nowhere Sinner"),
+    ("r1999", "Reverse: 1999 Arcanist"),
+    ("pgr", "PGR Construct"),
     ("uma", "Umamusume"),
-    ("gfl2", "GFL2 doll"),
-    ("e7", "Epic Seven hero"),
+    ("gfl2", "GFL2 T-Doll"),
+    ("e7", "Epic Seven Hero"),
     ("gbf", "GBF character"),
     ("weapon/wuwa", "WuWa weapon"),
     ("weapon/genshin", "Genshin weapon"),
@@ -141,7 +141,7 @@ impl EventHandler for Handler {
                     .set_autocomplete(true),
             );
         let nikke_cmd = CreateCommand::new("nikke")
-            .description("Show a NIKKE's skills and burst (English, with icons)")
+            .description("Show a Nikke's skills and burst (English, with icons)")
             .add_option(
                 CreateCommandOption::new(CommandOptionType::String, "name", "Nikke name, start typing to search")
                     .required(true)
@@ -218,7 +218,7 @@ impl EventHandler for Handler {
                     .set_autocomplete(true),
             );
         let nte_cmd = CreateCommand::new("nte")
-            .description("Show a Neverness to Everness (NTE) character's stats and abilities (English)")
+            .description("Show a Neverness to Everness (NTE) Esper's stats and abilities (English)")
             .add_option(
                 CreateCommandOption::new(CommandOptionType::String, "name", "Character name, start typing to search")
                     .required(true)
