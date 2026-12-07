@@ -1,4 +1,4 @@
-//! Slash commands (gateway): /search (all games), /servant, /nikke, /student, /agent, /bd2, /genshin, /hi3, /hsr, /resonator, /arknights, /endfield, /azurlane, /nte, /limbus, /r1999, /pgr, /uma, /gfl2, /e7, /gbf, /weapon, /tier-list and /patch-notes.
+//! Slash commands (gateway): /search (all games), /servant, /nikke, /student, /agent, /bd2, /genshin, /hi3, /hsr, /resonator, /arknights, /endfield, /azurlane, /nte, /limbus, /r1999, /pgr, /uma, /gfl2, /e7, /gbf, /weapon, /tier-list, /patch-notes and /events.
 use crate::arknights::{ArknightsEntry, ArknightsView};
 use crate::atlas::{self, Ability, ServantEntry, ServantView};
 use crate::azurlane::{AzurLaneIndex, EquipView, ShipView};
@@ -25,7 +25,7 @@ use crate::umamusume::{UmaCharView, UmaIndex, UmaSupportView};
 use crate::wuwa::{self, WeaponView, WuwaIndex, WuwaView};
 use crate::zzz::{self, AgentView, WEngineView, ZzzIndex};
 use serenity::all::*;
-use std::sync::{Arc, RwLock};
+use std::{path::PathBuf, sync::{Arc, RwLock}};
 use tracing::{info, warn};
 
 /// Every list `/search` covers, as (lookup key, label shown in its dropdown). Keys match `Handler::lookup`.
@@ -115,6 +115,8 @@ pub struct Handler {
     pub e7_api: String,
     pub gbf: Arc<RwLock<GbfIndex>>,
     pub gbf_api: String,
+    /// The event cache written by the poller (`events.json`). `/events` reads it.
+    pub events_path: PathBuf,
 }
 
 #[async_trait]
@@ -432,6 +434,13 @@ impl EventHandler for Handler {
             .add_option(patch_game);
         let redeem_cmd = CreateCommand::new("redeem-code")
             .description("List NIKKE redeem codes added in the last 7 days");
+        let mut events_game = CreateCommandOption::new(CommandOptionType::String, "game", "Only show this game").required(false);
+        for (key, label, _) in crate::events::GAMES {
+            events_game = events_game.add_string_choice(label, key);
+        }
+        let events_cmd = CreateCommand::new("events")
+            .description("Events running right now (FGO JP, Arknights)")
+            .add_option(events_game);
         // Server settings. Only members with Manage Server can use it, and it doesn't work in DMs.
         let mut game_option = CreateCommandOption::new(CommandOptionType::String, "game", "Game").required(true);
         for (key, label) in guilds::GAMES {
@@ -445,7 +454,7 @@ impl EventHandler for Handler {
                 CreateCommandOption::new(CommandOptionType::SubCommand, "channel", "Send this server's alerts to a channel")
                     .add_sub_option(CreateCommandOption::new(CommandOptionType::Channel, "channel", "Channel (defaults to this one)")),
             )
-            .add_option(CreateCommandOption::new(CommandOptionType::SubCommand, "track", "Start update alerts and reset reminders for a game").add_sub_option(game_option.clone()))
+            .add_option(CreateCommandOption::new(CommandOptionType::SubCommand, "track", "Start alerts for a game (updates, events, resets where available)").add_sub_option(game_option.clone()))
             .add_option(CreateCommandOption::new(CommandOptionType::SubCommand, "untrack", "Stop alerts for a game").add_sub_option(game_option))
             .add_option(
                 CreateCommandOption::new(CommandOptionType::SubCommand, "ping", "Role to mention in this server's alerts (leave the role empty to clear)")
@@ -466,6 +475,7 @@ impl EventHandler for Handler {
                 cmd, nikke_cmd, student_cmd, agent_cmd, bd2_cmd, genshin_cmd, hi3_cmd, hsr_cmd, resonator_cmd,
                 arknights_cmd, endfield_cmd, azurlane_cmd, nte_cmd, limbus_cmd, r1999_cmd, ptn_cmd, pgr_cmd,
                 uma_cmd, gfl2_cmd, e7_cmd, gbf_cmd, weapon_cmd, search_cmd, tierlist_cmd, patch_cmd, config_cmd, redeem_cmd,
+                events_cmd,
             ],
         )
         .await
@@ -537,6 +547,22 @@ impl EventHandler for Handler {
                 };
                 if let Err(e) = cmd.edit_response(&ctx.http, edit).await {
                     warn!("redeem-code reply failed: {e:#}");
+                }
+            }
+            // /events reads the cache the poller saved, so it needs no network. Still deferred, since the file read is async.
+            Interaction::Command(cmd) if cmd.data.name == "events" => {
+                if cmd.defer(&ctx.http).await.is_err() {
+                    return;
+                }
+                // The optional `game` choice. None means "show every tracked game".
+                let game = cmd.data.options().iter().find_map(|o| match o.value {
+                    ResolvedValue::String(s) => Some(s.to_string()),
+                    _ => None,
+                });
+                let cache = crate::events::EventCache::read(&self.events_path).await;
+                let embed = crate::events::live_embed(&cache, crate::events::now(), game.as_deref());
+                if let Err(e) = cmd.edit_response(&ctx.http, EditInteractionResponse::new().embed(embed)).await {
+                    warn!("events reply failed: {e:#}");
                 }
             }
             // /config replies privately (ephemeral) and needs no deferral, since it doesn't do any network work.

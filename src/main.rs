@@ -8,7 +8,8 @@ mod config;
 mod describe;
 mod e7;
 mod endfield;
-mod fgo_events;
+mod events;
+mod notices;
 mod gbf;
 mod genshin;
 mod guilds;
@@ -154,6 +155,7 @@ async fn main() -> Result<()> {
             e7_api: cfg.e7_api.clone(),
             gbf,
             gbf_api: cfg.gbf_api.clone(),
+            events_path: cfg.state_path.with_file_name("events.json"),
         };
         // GUILDS only: slash commands and autocomplete need no intent, and guild join/leave events
         // (to clean up a server's settings) need GUILDS. It is not a privileged intent.
@@ -550,9 +552,12 @@ async fn poll_inner(cfg: &Config, http: &reqwest::Client, dest: &notify::Dest) -
     let re = Regex::new(&cfg.blackmod_regex)?;
     // Last-seen versions. A missing file is fine: the first run just records baselines.
     let mut state = State::load(&cfg.state_path).await;
-    // The FGO event cache sits next to state.json (same directory, different file name).
-    let events_path = cfg.state_path.with_file_name("fgo_events.json");
-    let mut events = fgo_events::EventCache::load(&events_path).await;
+    // The event cache sits next to state.json. The FGO-only file from before is read once, on upgrade.
+    let events_path = cfg.state_path.with_file_name("events.json");
+    let mut events = events::EventCache::load(&events_path, &cfg.state_path.with_file_name("fgo_events.json")).await;
+    // Seen HoYoLAB notice links, for maintenance and banner alerts (`notices.rs`).
+    let notices_path = cfg.state_path.with_file_name("notices.json");
+    let mut notices = notices::NoticeCache::load(&notices_path).await;
 
     info!("started; checking every {:?}", cfg.interval);
     let mut ticker = tokio::time::interval(cfg.interval);
@@ -588,8 +593,11 @@ async fn poll_inner(cfg: &Config, http: &reqwest::Client, dest: &notify::Dest) -
         let atlas_moved = seen.iter().any(|o| {
             o.source == sources::ATLAS_JP_SOURCE && state.0.get(o.source).map(String::as_str) != Some(o.version.as_str())
         });
-        if cfg.fgo_events {
-            fgo_events::tick(http, dest, &mut events, &events_path, atlas_moved).await;
+        if cfg.event_alerts {
+            events::tick(http, dest, &cfg, &mut events, &events_path, atlas_moved).await;
+        }
+        if cfg.notice_alerts {
+            notices::tick(http, dest, &mut notices, &notices_path).await;
         }
 
         // Compare each observation with the saved version and announce real changes.

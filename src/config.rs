@@ -58,7 +58,12 @@ pub struct Config {
     pub blackmod_regex: String,
     pub interval: Duration,
     pub atlas_check: bool,
-    pub fgo_events: bool,
+    /// Start and ending-soon alerts for dated events (`events.rs`).
+    pub event_alerts: bool,
+    /// Games with event alerts, by key from `events::GAMES` (for example "fgo", "arknights").
+    pub event_games: Vec<String>,
+    /// Maintenance and banner alerts from HoYoLAB notices (`notices.rs`).
+    pub notice_alerts: bool,
     pub state_path: PathBuf,
     pub ping_role_id: Option<u64>,
     pub enable_commands: bool,
@@ -106,7 +111,9 @@ impl Config {
         }
         // On/off switches. Anything except "false" or "0" counts as on. Missing means on.
         let atlas_check = var("ATLAS_CHECK").map(|v| v != "false" && v != "0").unwrap_or(true);
-        let fgo_events = var("FGO_EVENTS").map(|v| v != "false" && v != "0").unwrap_or(true);
+        // FGO_EVENTS is the older name for the same switch, so it still works.
+        let event_alerts = var("EVENT_ALERTS").or_else(|| var("FGO_EVENTS")).map(|v| v != "false" && v != "0").unwrap_or(true);
+        let notice_alerts = var("NOTICE_ALERTS").map(|v| v != "false" && v != "0").unwrap_or(true);
         let blackmod_url = var("BLACKMOD_URL");
         let nikke_check = var("NIKKE_CHECK").map(|v| v != "false" && v != "0").unwrap_or(true);
         // Refuse to start with nothing to watch, since the poller would do nothing useful.
@@ -130,6 +137,17 @@ impl Config {
                 }
             }
         }
+        // Games with event alerts. Each key must be one that events.rs can fetch.
+        let mut event_games = Vec::new();
+        for g in var("EVENT_GAMES").unwrap_or_else(|| "fgo,arknights".into()).to_lowercase().split(',').map(str::trim) {
+            if g.is_empty() {
+                continue;
+            }
+            if !crate::events::GAMES.iter().any(|(k, _, _)| *k == g) {
+                bail!("unknown game '{g}' in EVENT_GAMES (use fgo,arknights)");
+            }
+            event_games.push(g.to_string());
+        }
         // Assemble the final struct. The `*_api` URLs below all follow one pattern: take the
         // env override or the built-in default, then strip any trailing '/' so later code can
         // append paths with a simple "{base}/path". Hi3 is the one exception: it uses a
@@ -144,7 +162,9 @@ impl Config {
             // CHECK_INTERVAL_HOURS may be fractional (e.g. 0.5); convert to a Duration.
             interval: Duration::from_secs_f64(hours * 3600.0),
             atlas_check,
-            fgo_events,
+            event_alerts,
+            event_games,
+            notice_alerts,
             // Where state.json lives. The Docker image points this at /data.
             state_path: var("STATE_PATH").unwrap_or_else(|| "state.json".into()).into(),
             nikke_check,

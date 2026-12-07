@@ -14,7 +14,7 @@ When a version changes, the bot posts an embed in your channel (optionally pingi
 ## `/config` — per-server settings (Manage Server required)
 Each server can choose where its alerts go and which games it follows, without touching the bot's `.env`.
 - **`/config channel [channel]`** — send this server's alerts to a channel (defaults to the current one)
-- **`/config track <game>`** — start update alerts and daily reset reminders for `FGO JP` or `NIKKE`
+- **`/config track <game>`** — start alerts for `FGO JP`, `NIKKE`, `Arknights`, `Genshin` or `HSR` (updates, events, notices and resets where the game has them)
 - **`/config untrack <game>`** — stop alerts for a game
 - **`/config ping [role]`** — mention a role in this server's alerts (leave the role empty to clear)
 - **`/config show`** — show the alert channel, ping role and tracked games
@@ -24,11 +24,31 @@ Settings are saved in `guilds.json`, next to `state.json`. The bot needs permiss
 ## `/redeem-code`
 Lists NIKKE redeem codes first seen by the bot in the last 7 days. If there are none, it lists the codes still active. The code list comes from the public BlablaLink feed through `nikke-api.pages.dev`, and the feed doesn't say what each code gives. Codes the bot finds are saved in `codes.json`, so each one is announced once. There is no FGO JP code source yet.
 
-## FGO JP event tracking
+## Event alerts and `/events`
 
-The bot posts new FGO JP main events and a reminder when one is within 24h of ending. Event data comes from Atlas Academy's master-data export (`nice_event.json`). It is downloaded only when Atlas reports a new JP version, which usually means the game was just patched, and at least once a day. This avoids waiting for a wiki to catch up. Event data is cached in `fgo_events.json`, next to `state.json`. On the first run the bot records current events silently. Event names are the Japanese originals, and times are shown in each reader's timezone.
+Games with dated events get two alerts per event, sent to the channels that follow the game:
+- **When it starts.** "FGO JP: event started" or "Arknights: event started".
+- **24 hours before it ends.** "event ends within 24h".
 
-Set `FGO_EVENTS=false` to turn it off. It does not need `ATLAS_CHECK`, but it works best with it.
+`/events` lists what is running right now, grouped by game. It takes an optional `game` to show one game only.
+
+Games covered now (`EVENT_GAMES`, default `fgo,arknights`):
+- **FGO JP:** main event quests from Atlas Academy's master-data export (`nice_event.json`), in Japanese. The export is downloaded only when Atlas reports a new JP version, which usually means the game was just patched, and at least once a day. Open-ended quests (Atlas uses 2030-01-01 as their end) are skipped, since they have no end to warn about.
+- **Arknights:** activities from the English game data (`activity_table.json`), refetched daily.
+
+Event data is cached in `events.json`, next to `state.json`. The first fetch for a game records what is already running without announcing it, so a restart doesn't spam. Upcoming events still alert when they start. The bot checks on its poll interval, so a start alert can arrive up to one interval late. Event times are shown in each reader's timezone.
+
+Not covered yet: banners and maintenance windows for games other than Genshin and HSR, and "last day to spend event currency" alerts. Those need a schedule source per game.
+
+## Maintenance and banner alerts (Genshin, HSR)
+
+The bot reads HoYoLAB's official Notices feed for Genshin Impact and Honkai: Star Rail. A new post alerts the channels that follow the game when its title mentions **maintenance**, a **warp** (HSR's banner posts are titled "Event Warp: Phase I/II") or a **banner**. Each alert links to the notice.
+
+The first check after startup only records the current posts, so nothing is sent for old notices. Posts older than seven days are never alerted on. Seen links are kept in `notices.json`, next to `state.json`.
+
+Set `NOTICE_ALERTS=false` to turn this off (default `true`). Other games' banners and maintenance aren't covered yet; see the note above.
+
+Set `EVENT_ALERTS=false` to turn all of this off. `FGO_EVENTS` still works as the older name. The old `fgo_events.json` is read once to carry over state, after which it can be deleted.
 
 ## Daily reset reminders
 
@@ -53,7 +73,7 @@ The bot is one Discord application, so every server installs the same bot with a
 https://discord.com/oauth2/authorize?client_id=APP_ID&scope=bot+applications.commands&permissions=18432
 ```
 
-`18432` grants Send Messages and Embed Links. Then, in the server, a member with **Manage Server** runs `/config channel`, `/config track fgo` or `/config track nikke`, and optionally `/config ping`. If the bot is removed from a server, its settings are deleted.
+`18432` grants Send Messages and Embed Links. Then, in the server, a member with **Manage Server** runs `/config channel`, `/config track fgo`, `/config track nikke` or `/config track arknights`, and optionally `/config ping`. If the bot is removed from a server, its settings are deleted.
 
 ## Setup
 
@@ -75,9 +95,10 @@ cp .env.example .env   # then edit it
 | `BLACKMOD_VERSION_REGEX` | no | Regex, **first capture group** = version. Default matches `Version 2.x.x`. Check it against the real page! |
 | `CHECK_INTERVAL_HOURS` | no | Default `3` (decimals OK) |
 | `ATLAS_CHECK` | no | Default `true` |
-| `ENABLE_COMMANDS` | no | Default `true`. Enables `/search`, `/ptn`, `/servant`, `/nikke`, `/student`, `/agent`, `/bd2`, `/genshin`, `/hi3`, `/hsr`, `/resonator`, `/arknights`, `/endfield`, `/azurlane`, `/nte`, `/weapon`, `/tier-list`, `/patch-notes` and `/config` (keeps a gateway connection open) |
+| `ENABLE_COMMANDS` | no | Default `true`. Enables `/search`, `/ptn`, `/servant`, `/nikke`, `/student`, `/agent`, `/bd2`, `/genshin`, `/hi3`, `/hsr`, `/resonator`, `/arknights`, `/endfield`, `/azurlane`, `/nte`, `/weapon`, `/tier-list`, `/patch-notes`, `/events` and `/config` (keeps a gateway connection open) |
 | `NIKKE_CHECK` | no | Default `true` |
-| `FGO_EVENTS` | no | Default `true`. FGO JP event announcements, see *FGO JP event tracking* |
+| `EVENT_ALERTS`, `EVENT_GAMES` | no | Default `true` and `fgo,arknights`. Event start and ending-soon alerts, see *Event alerts and `/events`* |
+| `NOTICE_ALERTS` | no | Default `true`. Genshin and HSR maintenance and banner alerts, see *Maintenance and banner alerts* |
 | `NIKKE_API_URL` | no | Default `https://nikke-api.pages.dev` (data source for `/nikke`) |
 | `SCHALEDB_URL` | no | Default `https://schaledb.com` (data source for `/student`) |
 | `ZZZ_API_URL` | no | Default `https://static.nanoka.cc` (data source for `/agent` & `/weapon zzz`) |

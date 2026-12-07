@@ -1,0 +1,36 @@
+{
+  "games": {
+    "arknights": {
+      "fetched_at": 1796643868,
+      "pending": false,
+      "events": [
+        {
+          "id": "act24sre",
+          "name": "A Flurry to the Flame - Rerun",
+          "start": 1796050800,
+          "end": 1796900399
+        }
+      ],
+      "announced": [
+        "act24sre"
+      ],
+      "warned_end": []
+    },
+    "fgo": {
+      "fetched_at": 1796574232,
+      "pending": false,
+      "events": [
+        {
+          "id": "80630",
+          "name": "全世界1億DL突破キャンペーン",
+          "start": 1794052800,
+          "end": 1797260399
+        }
+      ],
+      "announced": [
+        "80630"
+      ],
+      "warned_end": []
+    }
+  }
+}

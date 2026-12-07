@@ -5,8 +5,14 @@ use serde::{Deserialize, Serialize};
 use std::{collections::{BTreeMap, BTreeSet}, path::{Path, PathBuf}};
 
 /// Games a server can follow: (key used in commands and saved JSON, label used in alerts).
-/// Labels must match the `game` / `name` values sent by sources.rs, config.rs and fgo_events.rs.
-pub const GAMES: [(&str, &str); 2] = [("fgo", "FGO JP"), ("nikke", "NIKKE")];
+/// Labels must match the `game` / `name` values sent by sources.rs, config.rs and events.rs.
+pub const GAMES: [(&str, &str); 5] = [
+    ("fgo", "FGO JP"),
+    ("nikke", "NIKKE"),
+    ("arknights", "Arknights"),
+    ("genshin", "Genshin Impact"),
+    ("hsr", "Honkai: Star Rail"),
+];
 
 pub fn label_for_key(key: &str) -> Option<&'static str> {
     GAMES.iter().find(|(k, _)| *k == key).map(|(_, l)| *l)

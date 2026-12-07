@@ -13,7 +13,7 @@ pub struct Observation {
     pub link: Option<String>,
 }
 
-/// State key and footer label for the Atlas JP version check (also used by fgo_events).
+/// State key and footer label for the Atlas JP version check (also used by events).
 pub const ATLAS_JP_SOURCE: &str = "Official JP (Atlas Academy)";
 
 /// Sent with every request so site operators can tell who is calling.

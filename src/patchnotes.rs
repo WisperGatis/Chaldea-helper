@@ -50,11 +50,11 @@ pub fn choices() -> impl Iterator<Item = (&'static str, &'static str)> {
 }
 
 /// One announcement, already cleaned to plain text / Discord markdown.
-struct Post {
-    title: String,
-    url: String,
-    body: String,
-    time: i64,
+pub(crate) struct Post {
+    pub(crate) title: String,
+    pub(crate) url: String,
+    pub(crate) body: String,
+    pub(crate) time: i64,
 }
 
 /// Titles that look like patch notes / maintenance / version posts rank above other news.
@@ -66,7 +66,7 @@ fn is_patch_like(title: &str) -> bool {
 }
 
 /// Steam BBCode / HoYoLAB HTML to plain text with a little markdown.
-fn clean(raw: &str) -> String {
+pub(crate) fn clean(raw: &str) -> String {
     let mut s = raw.replace("\\n", "\n").replace("\r", "");
     s = Regex::new(r"\{STEAM_CLAN_IMAGE\}\S*").unwrap().replace_all(&s, "").into_owned();
     let rules: &[(&str, &str)] = &[
@@ -158,7 +158,7 @@ fn tidy(s: &str) -> String {
     out.join("\n").trim().to_string()
 }
 
-fn truncate(s: &str, max: usize) -> String {
+pub(crate) fn truncate(s: &str, max: usize) -> String {
     if s.chars().count() <= max {
         return s.to_string();
     }
@@ -232,7 +232,7 @@ struct HoyoPost {
     created_at: i64,
 }
 
-async fn hoyolab(http: &reqwest::Client, gid: u32) -> Result<Vec<Post>, String> {
+pub(crate) async fn hoyolab(http: &reqwest::Client, gid: u32) -> Result<Vec<Post>, String> {
     // type=1 is "Notices", where the update details and maintenance posts live.
     let r: HoyoResp = http
         .get(format!("https://bbs-api-os.hoyolab.com/community/post/wapi/getNewsList?gids={gid}&page_size=30&type=1"))

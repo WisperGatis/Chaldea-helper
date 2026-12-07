@@ -1,0 +1,134 @@
+//! Maintenance and banner alerts from HoYoLAB's official Notices feed (Genshin Impact, Honkai: Star Rail).
+//!
+//! A new post alerts when its title mentions maintenance, a warp (HSR's banner posts are titled
+//! "Event Warp: Phase I/II") or a banner. The first fetch for a game only records what is
+//! already there, so a restart doesn't spam. Seen post links are kept in `notices.json`, next to
+//! `state.json`. A post is marked seen only after its alert is delivered, so a failed send is retried.
+use crate::{events::now, notify::Dest, patchnotes};
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+use serenity::builder::{CreateEmbed, CreateEmbedFooter};
+use std::{collections::BTreeMap, path::Path};
+use tracing::{error, warn};
+
+/// Only posts this recent alert. Older unseen posts (for example after `notices.json` is lost) are marked silently.
+const MAX_AGE: i64 = 7 * 86_400;
+/// Seen links kept per game. HoYoLAB's feed returns 30 posts, so this is well above what the feed can show.
+const KEEP: usize = 200;
+/// Lowercase title words that make a post worth an alert.
+const KEYWORDS: [&str; 3] = ["maintenance", "warp", "banner"];
+
+/// Games with notice alerts: (key, label used in alerts, HoYoLAB `gids`).
+/// Labels must match `guilds::GAMES`, which is how each server's channel is picked.
+pub const GAMES: [(&str, &str, u32); 2] = [("genshin", "Genshin Impact", 2), ("hsr", "Honkai: Star Rail", 6)];
+
+/// On-disk record: per game key, the post links already handled.
+#[derive(Default, Serialize, Deserialize)]
+pub struct NoticeCache {
+    #[serde(default)]
+    pub games: BTreeMap<String, Vec<String>>,
+}
+
+impl NoticeCache {
+    /// Reads `notices.json`. A missing or unreadable file gives an empty cache, which re-baselines.
+    pub async fn load(path: &Path) -> Self {
+        match tokio::fs::read(path).await {
+            Ok(b) => serde_json::from_slice(&b).unwrap_or_default(),
+            Err(_) => Self::default(),
+        }
+    }
+
+    /// Writes the cache atomically (temp file, then rename over the original).
+    async fn save(&self, path: &Path) -> Result<()> {
+        let tmp = path.with_extension("tmp");
+        tokio::fs::write(&tmp, serde_json::to_vec_pretty(self)?).await?;
+        tokio::fs::rename(&tmp, path).await?;
+        Ok(())
+    }
+}
+
+/// True when a post title is one we alert on.
+fn is_alert_title(title: &str) -> bool {
+    let lower = title.to_lowercase();
+    KEYWORDS.iter().any(|k| lower.contains(k))
+}
+
+/// Checks every game's notices once and alerts on new relevant posts. Errors are logged and retried on the next tick.
+pub async fn tick(http: &reqwest::Client, dest: &Dest, cache: &mut NoticeCache, path: &Path) {
+    let now = now();
+    let mut dirty = false;
+
+    for &(key, label, gid) in &GAMES {
+        let posts = match patchnotes::hoyolab(http, gid).await {
+            Ok(p) => p,
+            Err(e) => {
+                warn!("{label} notices fetch failed, will retry: {e}");
+                continue;
+            }
+        };
+
+        // First time for this game: record the feed as seen and send nothing.
+        if !cache.games.contains_key(key) {
+            cache.games.insert(key.to_string(), posts.iter().map(|p| p.url.clone()).collect());
+            dirty = true;
+            continue;
+        }
+        let seen = cache.games.get_mut(key).expect("checked above");
+
+        // The feed is newest first. Walk it oldest first so alerts arrive in order.
+        for p in posts.iter().rev() {
+            if seen.contains(&p.url) {
+                continue;
+            }
+            if is_alert_title(&p.title) && now - p.time <= MAX_AGE {
+                let embed = alert_embed(label, p);
+                if let Err(e) = dest.send(label, embed).await {
+                    // Stop here and keep this post unseen, so it is retried on the next tick.
+                    error!("{label} notice alert failed, will retry: {e:#}");
+                    break;
+                }
+            }
+            seen.push(p.url.clone());
+            dirty = true;
+        }
+        if seen.len() > KEEP {
+            let drop = seen.len() - KEEP;
+            seen.drain(..drop);
+        }
+    }
+
+    if dirty {
+        if let Err(e) = cache.save(path).await {
+            error!("could not save notices.json: {e:#}");
+        }
+    }
+}
+
+fn alert_embed(label: &str, p: &patchnotes::Post) -> CreateEmbed {
+    let body = if p.body.trim().is_empty() {
+        "Open the notice for details.".to_string()
+    } else {
+        patchnotes::truncate(&p.body, 1500)
+    };
+    CreateEmbed::new()
+        .title(patchnotes::truncate(&format!("{label}: {}", p.title), 250))
+        .url(&p.url)
+        .description(body)
+        .colour(0x5BC0EB)
+        .footer(CreateEmbedFooter::new("HoYoLAB official notice"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn alerts_only_on_maintenance_and_banner_titles() {
+        assert!(is_alert_title("Version 7.2 Update Maintenance Preview"));
+        assert!(is_alert_title("Version 4.7 Event Warp: Phase I"));
+        assert!(is_alert_title("Limited Banner Update"));
+        assert!(!is_alert_title("Wishpower UP! Down with Voracity!"));
+        assert!(!is_alert_title("Beware of Phishing Websites"));
+        assert!(!is_alert_title("Version 4.7 Store Update"));
+    }
+}
