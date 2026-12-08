@@ -12,6 +12,7 @@ mod endfield;
 mod events;
 mod notices;
 mod gbf;
+mod health;
 mod genshin;
 mod guilds;
 mod gfl2;
@@ -32,6 +33,7 @@ mod sources;
 mod state;
 mod tierlist;
 mod umamusume;
+mod userspace;
 mod wuwa;
 mod zzz;
 
@@ -54,6 +56,7 @@ async fn main() -> Result<()> {
 
     // Config reads env vars (and .env) once here; everything else gets it through Arc.
     let cfg = Arc::new(Config::from_env()?);
+    health::init();
     // One shared HTTP client (with our User-Agent and timeout) for all the background tasks.
     let http = sources::client()?;
 
@@ -117,9 +120,12 @@ async fn main() -> Result<()> {
         tokio::spawn(refresh_gbf(http.clone(), cfg.gbf_api.clone(), gbf.clone()));
         // Hand every index and per-game API base URL to the command handler. The handler
         // holds these for its whole lifetime, so it can answer /commands without refetching.
+        // Per-user userspace (`/space`, `/box`, `/comp`), saved as userspace.json next to state.json.
+        let spaces = Arc::new(RwLock::new(userspace::Store::load(cfg.state_path.with_file_name("userspace.json")).await));
         let handler = commands::Handler {
             http: http.clone(),
             guilds,
+            spaces: spaces.clone(),
             codes,
             servants,
             nikkes,
@@ -192,7 +198,9 @@ async fn main() -> Result<()> {
 /// Atlas servant list for /servant. Refreshed daily.
 async fn refresh_servants(http: reqwest::Client, out: Arc<RwLock<Vec<atlas::ServantEntry>>>) {
     loop {
-        let wait = match atlas::fetch_list(&http).await {
+        let result = atlas::fetch_list(&http).await;
+        health::record("Servant list (Atlas)", &result);
+        let wait = match result {
             Ok(l) => {
                 info!("loaded {} servants", l.len());
                 *out.write().unwrap() = l;
@@ -567,13 +575,17 @@ async fn poll_inner(cfg: &Config, http: &reqwest::Client, dest: &notify::Dest) -
         // it never stops the other sources from being checked.
         let mut seen: Vec<Observation> = Vec::new();
         if cfg.fgo_check {
-            match sources::fgo_jp_store(http, &cfg.fgo_bundle_id, &cfg.fgo_country).await {
+            let result = sources::fgo_jp_store(http, &cfg.fgo_bundle_id, &cfg.fgo_country).await;
+            health::record("FGO JP App Store", &result);
+            match result {
                 Ok(o) => seen.push(o),
                 Err(e) => warn!("fgo store check failed: {e:#}"),
             }
         }
         if cfg.atlas_check {
-            match sources::atlas_jp(http).await {
+            let result = sources::atlas_jp(http).await;
+            health::record("Atlas JP data", &result);
+            match result {
                 Ok(o) => seen.push(o),
                 Err(e) => warn!("atlas check failed: {e:#}"),
             }
@@ -581,7 +593,9 @@ async fn poll_inner(cfg: &Config, http: &reqwest::Client, dest: &notify::Dest) -
 
         // NIKKE is checked through the App Store, so it needs the bundle id and store country.
         if cfg.nikke_check {
-            match sources::nikke_store(http, &cfg.nikke_bundle_id, &cfg.nikke_country).await {
+            let result = sources::nikke_store(http, &cfg.nikke_bundle_id, &cfg.nikke_country).await;
+            health::record("NIKKE App Store", &result);
+            match result {
                 Ok(o) => seen.push(o),
                 Err(e) => warn!("nikke check failed: {e:#}"),
             }

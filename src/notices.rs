@@ -68,7 +68,9 @@ pub async fn tick(http: &reqwest::Client, dest: &Dest, cache: &mut NoticeCache, 
     let mut dirty = false;
 
     for &(key, label, gid, extra) in &GAMES {
-        let posts = match patchnotes::hoyolab(http, gid).await {
+        let result = patchnotes::hoyolab(http, gid).await;
+        crate::health::record(&format!("Notices: {label}"), &result);
+        let posts = match result {
             Ok(p) => p,
             Err(e) => {
                 warn!("{label} notices fetch failed, will retry: {e}");

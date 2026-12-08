@@ -11,7 +11,7 @@ RUN apt-get update \
     && mkdir /data && chown bot:bot /data
 COPY --from=build /app/target/release/chaldea-helper /usr/local/bin/chaldea-helper
 
-# All state (state.json, guilds.json, codes.json, events.json, notices.json) lives in /data.
+# All state (state.json, guilds.json, userspace.json, codes.json, events.json, notices.json) lives in /data.
 ENV STATE_PATH=/data/state.json
 WORKDIR /data
 VOLUME ["/data"]

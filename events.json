@@ -1,7 +1,7 @@
 {
   "games": {
     "arknights": {
-      "fetched_at": 1796643868,
+      "fetched_at": 1796739328,
       "pending": false,
       "events": [
         {
@@ -17,7 +17,7 @@
       "warned_end": []
     },
     "fgo": {
-      "fetched_at": 1796669852,
+      "fetched_at": 1796739328,
       "pending": false,
       "events": [
         {

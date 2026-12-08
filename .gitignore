@@ -2,5 +2,6 @@
 .env
 state.json
 guilds.json
+userspace.json
 codes.json
 data/

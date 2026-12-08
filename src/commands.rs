@@ -1,4 +1,4 @@
-//! Slash commands (gateway): /search (all games), /servant, /nikke, /student, /agent, /bd2, /genshin, /hi3, /hsr, /resonator, /arknights, /endfield, /azurlane, /nte, /limbus, /r1999, /pgr, /uma, /gfl2, /e7, /gbf, /weapon, /tier-list, /patch-notes, /events and /banner.
+//! Slash commands (gateway): /search (all games), /servant, /nikke, /student, /agent, /bd2, /genshin, /hi3, /hsr, /resonator, /arknights, /endfield, /azurlane, /nte, /limbus, /r1999, /pgr, /uma, /gfl2, /e7, /gbf, /weapon, /tier-list, /patch-notes, /events, /banner, /status and the userspace commands /space, /box, /comp, /comp-save and /comp-delete.
 use crate::arknights::{ArknightsEntry, ArknightsView};
 use crate::atlas::{self, Ability, ServantEntry, ServantView};
 use crate::azurlane::{AzurLaneIndex, EquipView, ShipView};
@@ -75,10 +75,89 @@ fn split_pick(s: &str) -> Option<(&str, &str)> {
 }
 /// The gateway event handler. Holds one shared HTTP client, one `Arc<RwLock<..>>` index per game
 /// (filled in by the background refresh tasks in `main.rs`), and the base URL for each game's API.
+/// Game choices for the userspace commands.
+fn userspace_game_option(required: bool) -> CreateCommandOption {
+    let mut o = CreateCommandOption::new(CommandOptionType::String, "game", "Game").required(required);
+    for (key, label) in crate::userspace::GAMES {
+        o = o.add_string_choice(label, key);
+    }
+    o
+}
+
+/// A string option's value from an autocomplete interaction, if it's there.
+fn ac_str(options: &[CommandDataOption], name: &str) -> Option<String> {
+    options.iter().find_map(|o| match (o.name.as_str(), &o.value) {
+        (n, CommandDataOptionValue::String(s)) if n == name => Some(s.clone()),
+        _ => None,
+    })
+}
+
+/// A string option's value, if the option is there.
+fn str_opt<'a>(opts: &[ResolvedOption<'a>], name: &str) -> Option<&'a str> {
+    opts.iter().find(|o| o.name == name).and_then(|o| match o.value {
+        ResolvedValue::String(s) => Some(s),
+        _ => None,
+    })
+}
+
+/// A reply that is one short line of text. Discord content is capped, so long text is cut.
+fn say(s: impl Into<String>) -> EditInteractionResponse {
+    EditInteractionResponse::new().content(crate::patchnotes::truncate(&s.into(), 1900))
+}
+
+fn plural(n: usize) -> &'static str {
+    if n == 1 { "" } else { "s" }
+}
+
+/// The embed for a shared comp: units in order, then the note.
+fn comp_embed(owner: &str, game: &str, name: &str, comp: &crate::userspace::Comp) -> CreateEmbed {
+    let mut desc = String::new();
+    for (i, unit) in comp.units.iter().enumerate() {
+        desc.push_str(&format!("**{}.** {unit}\n", i + 1));
+    }
+    if let Some(note) = &comp.note {
+        desc.push_str(&format!("\n{note}"));
+    }
+    CreateEmbed::new()
+        .title(crate::patchnotes::truncate(&format!("{owner} — {name}"), 250))
+        .description(crate::patchnotes::truncate(&desc, 3800))
+        .colour(0x5865F2)
+        .footer(CreateEmbedFooter::new(game))
+}
+
+/// `/box show`: the characters and comps for one game.
+fn box_text(space: &crate::userspace::Space, game: &str, label: &str) -> String {
+    let Some(b) = space.games.get(game) else {
+        return format!("Your {label} box is empty. Add characters with `/box add`.");
+    };
+    let chars = if b.characters.is_empty() { "none yet".to_string() } else { b.characters.join(", ") };
+    let comps = if b.comps.is_empty() { "none yet".to_string() } else { b.comps.keys().cloned().collect::<Vec<_>>().join(", ") };
+    format!("**{label} box** ({} characters)\n{chars}\n\n**Comps:** {comps}", b.characters.len())
+}
+
+/// `/space show`: one line per game that has anything in it.
+fn space_summary(space: &crate::userspace::Space) -> String {
+    let lines: Vec<String> = crate::userspace::GAMES
+        .iter()
+        .filter_map(|(key, label)| {
+            let b = space.games.get(*key)?;
+            (!b.characters.is_empty() || !b.comps.is_empty())
+                .then(|| format!("**{label}:** {} character{}, {} comp{}", b.characters.len(), plural(b.characters.len()), b.comps.len(), plural(b.comps.len())))
+        })
+        .collect();
+    if lines.is_empty() {
+        "Your userspace is empty. Start with `/box add`, then save a team with `/comp-save`.".to_string()
+    } else {
+        lines.join("\n")
+    }
+}
+
 pub struct Handler {
     pub http: reqwest::Client,
     /// Per-server `/config` settings (alert channel and tracked games).
     pub guilds: Arc<RwLock<guilds::Store>>,
+    /// Each user's userspace: their box and comps (`/space`, `/box`, `/comp`).
+    pub spaces: Arc<RwLock<crate::userspace::Store>>,
     /// NIKKE redeem-code memory (first-seen times), shared with the code poller.
     pub codes: Arc<RwLock<codes::CodeStore>>,
     pub servants: Arc<RwLock<Vec<ServantEntry>>>,
@@ -445,6 +524,49 @@ impl EventHandler for Handler {
         for (key, name) in crate::banners::choices() {
             banner_game = banner_game.add_string_choice(name, key);
         }
+        // Userspace: each user's own box and comps. Choices come from userspace::GAMES.
+        let space_cmd = CreateCommand::new("space")
+            .description("Your userspace: your box and comps, per game")
+            .add_option(CreateCommandOption::new(CommandOptionType::SubCommand, "show", "Summary of your userspace"))
+            .add_option(CreateCommandOption::new(CommandOptionType::SubCommand, "export", "Get a backup file of your userspace (only you see it)"))
+            .add_option(
+                CreateCommandOption::new(CommandOptionType::SubCommand, "import", "Merge a backup file into your userspace")
+                    .add_sub_option(CreateCommandOption::new(CommandOptionType::Attachment, "file", "Backup file from /space export").required(true)),
+            )
+            .add_option(
+                CreateCommandOption::new(CommandOptionType::SubCommand, "reset", "Delete your whole userspace")
+                    .add_sub_option(CreateCommandOption::new(CommandOptionType::Boolean, "confirm", "Set to true to delete everything").required(true)),
+            );
+        let box_cmd = CreateCommand::new("box")
+            .description("Your box: the characters you own, per game")
+            .add_option(
+                CreateCommandOption::new(CommandOptionType::SubCommand, "add", "Add a character to your box")
+                    .add_sub_option(userspace_game_option(true))
+                    .add_sub_option(CreateCommandOption::new(CommandOptionType::String, "name", "Character name, suggested from the game's list").required(true).set_autocomplete(true)),
+            )
+            .add_option(
+                CreateCommandOption::new(CommandOptionType::SubCommand, "remove", "Remove a character from your box")
+                    .add_sub_option(userspace_game_option(true))
+                    .add_sub_option(CreateCommandOption::new(CommandOptionType::String, "name", "Character name, suggested from your box").required(true).set_autocomplete(true)),
+            )
+            .add_option(CreateCommandOption::new(CommandOptionType::SubCommand, "show", "Show your box for a game").add_sub_option(userspace_game_option(true)));
+        let comp_cmd = CreateCommand::new("comp")
+            .description("Show a comp (team) by name, to share it with the channel")
+            .add_option(CreateCommandOption::new(CommandOptionType::String, "name", "Comp name, suggested from the owner's comps").required(true).set_autocomplete(true))
+            .add_option(userspace_game_option(false))
+            .add_option(CreateCommandOption::new(CommandOptionType::User, "user", "Whose comp (default: yours)").required(false));
+        let comp_save_cmd = CreateCommand::new("comp-save")
+            .description("Save a comp (team) of up to 6 units, replacing one with the same name")
+            .add_option(userspace_game_option(true))
+            .add_option(CreateCommandOption::new(CommandOptionType::String, "name", "Comp name").required(true))
+            .add_option(CreateCommandOption::new(CommandOptionType::String, "units", "Units separated by commas, e.g. Furina, Kazuha").required(true).set_autocomplete(true))
+            .add_option(CreateCommandOption::new(CommandOptionType::String, "note", "Optional note").required(false));
+        let comp_delete_cmd = CreateCommand::new("comp-delete")
+            .description("Delete one of your comps")
+            .add_option(userspace_game_option(true))
+            .add_option(CreateCommandOption::new(CommandOptionType::String, "name", "Comp name, suggested from your comps").required(true).set_autocomplete(true));
+        let status_cmd = CreateCommand::new("status")
+            .description("Health of the bot's data sources: last success and recent failures");
         let banner_cmd = CreateCommand::new("banner")
             .description("Current gacha banners and when each one ends")
             .add_option(banner_game);
@@ -482,7 +604,7 @@ impl EventHandler for Handler {
                 cmd, nikke_cmd, student_cmd, agent_cmd, bd2_cmd, genshin_cmd, hi3_cmd, hsr_cmd, resonator_cmd,
                 arknights_cmd, endfield_cmd, azurlane_cmd, nte_cmd, limbus_cmd, r1999_cmd, ptn_cmd, pgr_cmd,
                 uma_cmd, gfl2_cmd, e7_cmd, gbf_cmd, weapon_cmd, search_cmd, tierlist_cmd, patch_cmd, config_cmd, redeem_cmd,
-                events_cmd, banner_cmd,
+                events_cmd, banner_cmd, status_cmd, space_cmd, box_cmd, comp_cmd, comp_save_cmd, comp_delete_cmd,
             ],
         )
         .await
@@ -545,6 +667,23 @@ impl EventHandler for Handler {
                             self.cached_choices(&format!("weapon/{sub}"), &q)
                         }
                     }
+                    // `/box` suggests names for the game picked in the same subcommand.
+                    "box" => self.box_name_choices(ac.user.id.get(), &ac.data.options, &q),
+                    "comp-save" => self.comp_units_choices(&ac.data.options, &q),
+                    "comp-delete" => self.comp_name_choices(ac.user.id.get(), ac_str(&ac.data.options, "game").as_deref(), &q),
+                    "comp" => {
+                        // The comp's owner is the `user` option if it's set, otherwise the caller.
+                        let owner = ac
+                            .data
+                            .options
+                            .iter()
+                            .find_map(|o| match (o.name.as_str(), &o.value) {
+                                ("user", CommandDataOptionValue::User(id)) => Some(id.get()),
+                                _ => None,
+                            })
+                            .unwrap_or(ac.user.id.get());
+                        self.comp_name_choices(owner, ac_str(&ac.data.options, "game").as_deref(), &q)
+                    }
                     // Every other game's dropdown is a plain search of its cached list.
                     name => self.cached_choices(name, &q),
                 };
@@ -569,6 +708,24 @@ impl EventHandler for Handler {
                 };
                 if let Err(e) = cmd.edit_response(&ctx.http, edit).await {
                     warn!("redeem-code reply failed: {e:#}");
+                }
+            }
+            // Userspace commands. `/comp` replies publicly so a shared comp is visible; the rest are private.
+            Interaction::Command(cmd) if matches!(cmd.data.name.as_str(), "space" | "box" | "comp" | "comp-save" | "comp-delete") => {
+                let defer = CreateInteractionResponseMessage::new().ephemeral(cmd.data.name != "comp");
+                if cmd.create_response(&ctx.http, CreateInteractionResponse::Defer(defer)).await.is_err() {
+                    return;
+                }
+                let edit = self.userspace_reply(&cmd).await;
+                if let Err(e) = cmd.edit_response(&ctx.http, edit).await {
+                    warn!("userspace reply failed: {e:#}");
+                }
+            }
+            // /status only reads the in-memory health registry, so it replies at once without deferring.
+            Interaction::Command(cmd) if cmd.data.name == "status" => {
+                let reply = CreateInteractionResponseMessage::new().embed(crate::health::embed());
+                if let Err(e) = cmd.create_response(&ctx.http, CreateInteractionResponse::Message(reply)).await {
+                    warn!("status reply failed: {e:#}");
                 }
             }
             // /banner fetches the wiki's banner list, so it is deferred while the request runs.
@@ -747,6 +904,160 @@ impl Handler {
     }
 
     /// Changes one server's settings, then saves. Returns a message for the admin on failure.
+    /// Changes one user's userspace under the lock, then saves the file. Returns what `f` returned.
+    async fn spaces_update<T>(&self, user: u64, f: impl FnOnce(&mut crate::userspace::Space) -> T) -> Result<T, String> {
+        let (out, path, bytes) = {
+            let mut store = self.spaces.write().unwrap();
+            let out = store.update(user, f);
+            (out, store.path().to_path_buf(), store.to_bytes())
+        };
+        let bytes = bytes.map_err(|e| format!("Couldn't save your userspace: {e}"))?;
+        guilds::write_file(&path, &bytes).await.map_err(|e| format!("Couldn't save your userspace: {e}"))?;
+        Ok(out)
+    }
+
+    /// The reply for `/space`, `/box`, `/comp`, `/comp-save` and `/comp-delete`.
+    async fn userspace_reply(&self, cmd: &CommandInteraction) -> EditInteractionResponse {
+        use crate::userspace::{self, Space};
+        let me = cmd.user.id.get();
+        let options = cmd.data.options();
+        match cmd.data.name.as_str() {
+            "comp" => {
+                let name = str_opt(&options, "name").unwrap_or("");
+                let game = str_opt(&options, "game");
+                let owner = options
+                    .iter()
+                    .find_map(|o| match o.value {
+                        ResolvedValue::User(u, _) if o.name == "user" => Some(u.clone()),
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| cmd.user.clone());
+                let space = self.spaces.read().unwrap().get(owner.id.get());
+                match space.find_comp(name, game) {
+                    Ok(Some((label, comp_name, comp))) => {
+                        let owner_name = owner.global_name.clone().unwrap_or_else(|| owner.name.clone());
+                        EditInteractionResponse::new().embed(comp_embed(&owner_name, label, &comp_name, &comp))
+                    }
+                    Ok(None) => say(format!("{} has no comp named `{name}`.", owner.global_name.as_deref().unwrap_or(&owner.name))),
+                    Err(msg) => say(msg),
+                }
+            }
+            "comp-save" => {
+                let game = str_opt(&options, "game").unwrap_or("");
+                let name = str_opt(&options, "name").unwrap_or("").trim().to_string();
+                let units = userspace::parse_units(str_opt(&options, "units").unwrap_or(""));
+                let note = str_opt(&options, "note").map(String::from);
+                let label = userspace::validate_game(game).unwrap_or("Unknown game");
+                match self.spaces_update(me, |s| s.save_comp(game, &name, units, note)).await {
+                    Ok(Ok(replaced)) => say(format!("Saved `{name}` for {label}{}.", if replaced { " (replaced the old one)" } else { "" })),
+                    Ok(Err(msg)) | Err(msg) => say(msg),
+                }
+            }
+            "comp-delete" => {
+                let game = str_opt(&options, "game").unwrap_or("");
+                let name = str_opt(&options, "name").unwrap_or("").trim().to_string();
+                match self.spaces_update(me, |s| s.delete_comp(game, &name)).await {
+                    Ok(Ok(true)) => say(format!("Deleted `{name}`.")),
+                    Ok(Ok(false)) => say(format!("You have no comp named `{name}` for that game.")),
+                    Ok(Err(msg)) | Err(msg) => say(msg),
+                }
+            }
+            "box" => {
+                let Some(ResolvedOption { name: sub, value: ResolvedValue::SubCommand(sub_opts), .. }) = options.first() else {
+                    return say("Pick `add`, `remove` or `show`.");
+                };
+                let game = str_opt(sub_opts, "game").unwrap_or("");
+                let label = match userspace::validate_game(game) {
+                    Ok(l) => l,
+                    Err(msg) => return say(msg),
+                };
+                let name = str_opt(sub_opts, "name").unwrap_or("").trim().to_string();
+                match *sub {
+                    "add" => match self.spaces_update(me, |s| s.add_character(game, &name)).await {
+                        Ok(Ok(true)) => say(format!("Added **{name}** to your {label} box.")),
+                        Ok(Ok(false)) => say(format!("**{name}** is already in your {label} box.")),
+                        Ok(Err(msg)) | Err(msg) => say(msg),
+                    },
+                    "remove" => match self.spaces_update(me, |s| s.remove_character(game, &name)).await {
+                        Ok(Ok(true)) => say(format!("Removed **{name}** from your {label} box.")),
+                        Ok(Ok(false)) => say(format!("**{name}** isn't in your {label} box.")),
+                        Ok(Err(msg)) | Err(msg) => say(msg),
+                    },
+                    _ => {
+                        let space = self.spaces.read().unwrap().get(me);
+                        say(box_text(&space, game, label))
+                    }
+                }
+            }
+            "space" => {
+                let Some(ResolvedOption { name: sub, value: ResolvedValue::SubCommand(sub_opts), .. }) = options.first() else {
+                    return say("Pick `show`, `export`, `import` or `reset`.");
+                };
+                match *sub {
+                    "show" => {
+                        let space = self.spaces.read().unwrap().get(me);
+                        say(space_summary(&space))
+                    }
+                    "export" => {
+                        let space = self.spaces.read().unwrap().get(me);
+                        match userspace::export_bytes(&space) {
+                            Ok(bytes) => EditInteractionResponse::new()
+                                .content("Your backup file. Keep it somewhere safe: `/space import` it on any account to restore your userspace.")
+                                .new_attachment(CreateAttachment::bytes(bytes, "chaldea-userspace.json")),
+                            Err(e) => say(format!("Couldn't build the backup ({e}).")),
+                        }
+                    }
+                    "import" => {
+                        let Some(att) = sub_opts.iter().find_map(|o| match o.value {
+                            ResolvedValue::Attachment(a) if o.name == "file" => Some(a),
+                            _ => None,
+                        }) else {
+                            return say("Attach a backup file from `/space export`.");
+                        };
+                        if att.size as usize > userspace::MAX_IMPORT_BYTES {
+                            return say("That file is too big to be a userspace backup.");
+                        }
+                        let data = match self.http.get(&att.url).send().await.and_then(|r| r.error_for_status()) {
+                            Ok(r) => match r.bytes().await {
+                                Ok(b) => b.to_vec(),
+                                Err(e) => return say(format!("Couldn't read that file ({e}).")),
+                            },
+                            Err(e) => return say(format!("Couldn't download that file ({e}).")),
+                        };
+                        let imported = match userspace::parse_import(&data) {
+                            Ok(s) => s,
+                            Err(msg) => return say(msg),
+                        };
+                        match self.spaces_update(me, |s| s.merge(imported)).await {
+                            Ok(r) => say(format!(
+                                "Imported: {} character{} and {} comp{} added. {} comp{} already existed and were kept as they were.",
+                                r.characters_added,
+                                plural(r.characters_added),
+                                r.comps_added,
+                                plural(r.comps_added),
+                                r.comps_skipped,
+                                plural(r.comps_skipped),
+                            )),
+                            Err(msg) => say(msg),
+                        }
+                    }
+                    "reset" => {
+                        let confirmed = sub_opts.iter().any(|o| matches!(o.value, ResolvedValue::Boolean(true)));
+                        if !confirmed {
+                            return say("Nothing deleted. Run `/space reset` again with `confirm` set to true to delete your whole userspace.");
+                        }
+                        match self.spaces_update(me, |s| std::mem::replace(s, Space::default())).await {
+                            Ok(_) => say("Deleted your whole userspace. Export first next time if you want a backup."),
+                            Err(msg) => say(msg),
+                        }
+                    }
+                    _ => say("Pick `show`, `export`, `import` or `reset`."),
+                }
+            }
+            _ => say("Unknown command."),
+        }
+    }
+
     async fn update_guild(&self, gid: u64, change: impl FnOnce(&mut Settings)) -> Result<(), String> {
         self.guilds.write().unwrap().update(gid, change);
         self.save_guilds().await.map_err(|_| "Couldn't save that setting, try again.".to_string())
@@ -1051,6 +1362,104 @@ impl Handler {
 
     /// `/search` dropdown across every list in `SEARCH_KEYS`. Each list contributes its best hit in turn
     /// (round-robin), so one big list can't crowd out the rest. Values are "key|value".
+    /// Names for `/box`: `add` suggests from the game's catalogue, `remove` only from the user's own box.
+    fn box_name_choices(&self, user: u64, options: &[CommandDataOption], q: &str) -> Vec<(String, String)> {
+        let Some(sub) = options.iter().find(|o| matches!(o.value, CommandDataOptionValue::SubCommand(_))) else {
+            return Vec::new();
+        };
+        let CommandDataOptionValue::SubCommand(sub_opts) = &sub.value else { return Vec::new() };
+        let game = sub_opts.iter().find_map(|o| match (o.name.as_str(), &o.value) {
+            ("game", CommandDataOptionValue::String(s)) => Some(s.clone()),
+            _ => None,
+        });
+        let Some(game) = game else { return Vec::new() };
+        if sub.name == "remove" {
+            let needle = q.to_lowercase();
+            let space = self.spaces.read().unwrap().get(user);
+            return space
+                .games
+                .get(&game)
+                .map(|b| {
+                    b.characters
+                        .iter()
+                        .filter(|c| c.to_lowercase().contains(&needle))
+                        .take(25)
+                        .map(|c| (c.clone(), c.clone()))
+                        .collect()
+                })
+                .unwrap_or_default();
+        }
+        self.game_name_choices(&game, q)
+    }
+
+    /// Unit suggestions for `/comp-save`. The text after the last comma is searched, and the names typed
+    /// before it are kept, so picking one adds it to the list instead of replacing the whole field.
+    fn comp_units_choices(&self, options: &[CommandDataOption], q: &str) -> Vec<(String, String)> {
+        let Some(game) = ac_str(options, "game") else { return Vec::new() };
+        let (head, last) = match q.rfind(',') {
+            Some(i) => (q[..i].trim_end(), q[i + 1..].trim()),
+            None => ("", q.trim()),
+        };
+        self.game_name_choices(&game, last)
+            .into_iter()
+            .filter_map(|(name, _)| {
+                let value = if head.is_empty() { name } else { format!("{head}, {name}") };
+                // Discord caps choice values at 100 characters.
+                (value.chars().count() <= 100).then(|| (value.clone(), value))
+            })
+            .collect()
+    }
+
+    /// Comp name suggestions from one user's space, narrowed to a game when one is chosen.
+    fn comp_name_choices(&self, owner: u64, game: Option<&str>, q: &str) -> Vec<(String, String)> {
+        let space = self.spaces.read().unwrap().get(owner);
+        let needle = q.to_lowercase();
+        let mut out = Vec::new();
+        for (key, label) in crate::userspace::GAMES {
+            if game.is_some_and(|g| g != key) {
+                continue;
+            }
+            let Some(b) = space.games.get(key) else { continue };
+            for name in b.comps.keys().filter(|n| n.to_lowercase().contains(&needle)) {
+                out.push((format!("{name} — {label}"), name.clone()));
+            }
+        }
+        out.truncate(25);
+        out
+    }
+
+    /// Character names from the game's in-memory list, for the userspace games only.
+    fn game_name_choices(&self, game: &str, q: &str) -> Vec<(String, String)> {
+        let names: Vec<String> = match game {
+            "genshin" => {
+                let idx = self.genshin.read().unwrap();
+                search(&idx.chars, q, 25).into_iter().map(|c| c.name.clone()).collect()
+            }
+            "hsr" => {
+                let idx = self.hsr.read().unwrap();
+                search(&idx.chars, q, 25).into_iter().map(|c| c.name.clone()).collect()
+            }
+            "zzz" => {
+                let idx = self.zzz.read().unwrap();
+                search(&idx.agents, q, 25).into_iter().map(|a| a.name.clone()).collect()
+            }
+            "hi3" => {
+                let idx = self.hi3.read().unwrap();
+                search(&idx.battlesuits, q, 25).into_iter().map(|s| s.name.clone()).collect()
+            }
+            "nikke" => {
+                let list = self.nikkes.read().unwrap();
+                search(&list, q, 25).into_iter().map(|n| n.name.clone()).collect()
+            }
+            "fgo" => {
+                let list = self.servants.read().unwrap();
+                search(&list, q, 25).into_iter().map(|s| s.name.clone()).collect()
+            }
+            _ => Vec::new(),
+        };
+        names.into_iter().map(|n| (n.clone(), n)).collect()
+    }
+
     fn cross_game_choices(&self, q: &str) -> Vec<(String, String)> {
         let per_key: Vec<(&str, &str, Vec<(String, String)>)> =
             SEARCH_KEYS.iter().map(|&(key, tag)| (key, tag, self.cached_choices(key, q))).collect();

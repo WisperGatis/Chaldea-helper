@@ -85,7 +85,9 @@ pub async fn run(cfg: Arc<Config>, http: reqwest::Client, dest: Arc<Dest>, store
     let mut ticker = tokio::time::interval(cfg.interval);
     loop {
         ticker.tick().await;
-        if let Err(e) = check(&cfg.nikke_api, &http, &dest, &store).await {
+        let result = check(&cfg.nikke_api, &http, &dest, &store).await;
+        crate::health::record("NIKKE redeem codes", &result);
+        if let Err(e) = result {
             warn!("NIKKE code check failed: {e:#}");
         }
     }

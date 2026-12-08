@@ -247,11 +247,34 @@ The Steam and HoYoLAB posts are quoted from the official announcement, truncated
 
 ## `/banner <game>`
 
-Lists the gacha banners running right now and the day each one ends (with the days left). Games: Genshin Impact, Honkai: Star Rail, Wuthering Waves, Limbus Company, Arknights: Endfield and Blue Archive.
+Lists the gacha banners running right now and the day each one ends (with the days left). Games: Genshin Impact, Honkai: Star Rail, Wuthering Waves, Limbus Company, Arknights: Endfield, Blue Archive and Azur Lane.
 
-The data comes from each game's community wiki, read through the wiki's own API (no key needed). Each game reads one banner list page: Genshin `Wish/List` and HSR `Warp/List` on Fandom, WuWa `Convene/List` on Fandom, Limbus `Extraction/Banner History` and Endfield `Headhunting/Banners` on wiki.gg, and Blue Archive's Global `Banner List`. The bot fetches the page when you run the command, so there is no cache. Dates are the ones the wiki lists. Reset hours may differ, so the footer says to check in game.
+The data comes from each game's community wiki, read through the wiki's own API (no key needed). Each game reads one banner list page: Genshin `Wish/List` and HSR `Warp/List` on Fandom, WuWa `Convene/List` on Fandom, Limbus `Extraction/Banner History` and Endfield `Headhunting/Banners` on wiki.gg, and Blue Archive's Global `Banner List`. Azur Lane has no single banner list, so the bot reads the EN news cards on the wiki main page, follows each event page and keeps the dated limited-construction picks (plus the active Capsule Rerun choices). The bot fetches the page when you run the command, so there is no cache. Dates are the ones the wiki lists. Reset hours may differ, so the footer says to check in game.
 
-Not offered: Zenless Zone Zero, Honkai Impact 3rd, NIKKE, Arknights, FGO, Azur Lane and the other games. I checked their wikis, and none has a dated list of current banners that the bot can read.
+Not offered: Zenless Zone Zero, Honkai Impact 3rd, NIKKE, Arknights, FGO and the other games. I checked their wikis, and none has a dated list of current banners that the bot can read.
+
+## Userspace: `/box`, `/comp`, `/space`
+
+Each user keeps their own box of characters and their comps (teams) per game. Entry is manual, and the data is saved in `userspace.json`, next to `state.json`, keyed by Discord user id.
+
+Games: Genshin Impact, Honkai: Star Rail, Zenless Zone Zero, Honkai Impact 3rd, NIKKE and Fate/Grand Order.
+
+- **`/box add|remove|show <game>`** — manage the characters you own. `add` suggests names from the game's list as you type (Genshin, HSR, ZZZ, HI3, NIKKE and FGO) and `remove` suggests from your own box. A typed name that isn't on the list is still accepted.
+- **`/comp-save <game> <name> <units> [note]`** — save a comp of up to 6 units, separated by commas. Unit names are suggested from the game's list as you type each one, and earlier names are kept. Saving a comp with the same name replaces it.
+- **`/comp <name> [game] [user]`** — show a comp. Names are suggested from the owner's comps. It replies publicly, so you can share it in the channel. If the name exists in more than one game, add `game`.
+- **`/comp-delete <game> <name>`** — delete one of your comps. Names are suggested from your comps for that game.
+- **`/space show`** — a summary of your userspace.
+- **`/space export`** — a backup file, sent privately to you.
+- **`/space import <file>`** — merge a backup into your userspace. Characters and comps you already have are kept, and comps with the same name as an existing one are skipped.
+- **`/space reset confirm:true`** — delete your whole userspace.
+
+Use `/space export` regularly. A backup can be restored on any Discord account, so a userspace isn't lost if you leave or lose your account. The userspace is per Discord account, and nothing is read from the games themselves, so everything in it is what you typed or imported. Limits: 1000 characters per game, 50 comps per game, and 6 units per comp.
+
+## `/status`
+
+Shows how the bot's background data sources are doing. For each source it gives the time of the last successful fetch, and, if the last checks failed, how many times in a row and the last error. A source with three or more failures in a row turns the embed red.
+
+It covers the App Store and Atlas checks, NIKKE redeem codes, HoYoLAB notices, event feeds, the Atlas servant list and the `/banner` wiki lists. The registry is kept in memory, so it starts empty after a restart and fills in as each source is next checked. Nothing is saved to disk.
 
 ## `/tier-list <game>`
 

@@ -282,7 +282,9 @@ pub async fn tick(http: &reqwest::Client, dest: &Dest, cfg: &Config, cache: &mut
         }
         // Refresh only when due. On failure the old cache stays, so alerts still work offline.
         if g.is_due(now) {
-            match fetch(http, &cfg.arknights_api, key).await {
+            let result = fetch(http, &cfg.arknights_api, key).await;
+            crate::health::record(&format!("Events: {label}"), &result);
+            match result {
                 Ok(list) => g.apply_fetch(list, now),
                 Err(e) => warn!("{label} event fetch failed, will retry: {e:#}"),
             }
