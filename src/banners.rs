@@ -11,6 +11,7 @@ use crate::{events::now, morimens, patchnotes::truncate};
 use anyhow::{anyhow, Result};
 use regex::Regex;
 use serenity::builder::{CreateEmbed, CreateEmbedFooter};
+use std::collections::HashMap;
 
 #[derive(Clone, Copy)]
 enum Layout {
@@ -997,6 +998,110 @@ fn parse_for(source: &Source, html: &str) -> Vec<Group> {
     }
 }
 
+/// The 5★ names a Fandom banner page features. Event banners list them in `*_5_F` pool fields. Banners
+/// without those (Chronicled Wish, Wuthering Waves' standard weapon banners) have "5-Star ...:" lines.
+fn featured_in_wikitext(wt: &str) -> Vec<String> {
+    let pool = Regex::new(r"(?m)^\|\s*(?:character|weapon|resonator|lightcone)_5_F[ \t]*=([^\n|}]*)").expect("static regex");
+    let mut names: Vec<String> = pool
+        .captures_iter(wt)
+        .flat_map(|c| c[1].split(';').map(clean_wikitext).collect::<Vec<_>>())
+        .collect();
+    names.retain(|n| !n.is_empty());
+    if names.is_empty() {
+        let line = Regex::new(r"(?mi)^\*+\s*5[- ]Star (?:Characters?|Weapons?|Resonators?|Light Cones?):(.*)$").expect("static regex");
+        let link = Regex::new(r"\[\[(?:[^\]|]*\|)?([^\]|]+)\]\]").expect("static regex");
+        for l in line.captures_iter(wt) {
+            names.extend(link.captures_iter(&l[1]).map(|c| c[1].trim().to_string()));
+        }
+    }
+    names
+}
+
+/// Link text to wiki page title, for the banner links in a Fandom list page.
+fn banner_pages(html: &str) -> HashMap<String, String> {
+    let link = Regex::new(r#"<a href="(/wiki/[^"]+)"[^>]*>([^<]+)</a>"#).expect("static regex");
+    let section = current_section(html).unwrap_or("");
+    link.captures_iter(section).map(|c| (clean(&c[2]), wiki_page_from_href(&c[1]))).collect()
+}
+
+/// Appends the featured names to each banner of a Fandom game, reading all banner pages in one request.
+async fn add_fandom_featured(http: &reqwest::Client, source: &Source, html: &str, groups: &mut [Group]) -> Result<()> {
+    let pages = banner_pages(html);
+    let titles: Vec<&str> = groups
+        .iter()
+        .flat_map(|g| &g.banners)
+        .filter_map(|(_, name)| pages.get(name).map(String::as_str))
+        .take(50) // the API's limit per request
+        .collect();
+    let v: serde_json::Value = http
+        .get(source.api)
+        .query(&[("action", "query"), ("titles", titles.join("|").as_str()), ("prop", "revisions"), ("rvprop", "content"), ("rvslots", "main"), ("format", "json"), ("formatversion", "2")])
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    let found: HashMap<&str, Vec<String>> = v["query"]["pages"]
+        .as_array()
+        .ok_or_else(|| anyhow!("wiki reply had no pages"))?
+        .iter()
+        .filter_map(|p| Some((p["title"].as_str()?, featured_in_wikitext(p["revisions"][0]["slots"]["main"]["content"].as_str()?))))
+        .collect();
+    for (_, name) in groups.iter_mut().flat_map(|g| &mut g.banners) {
+        let Some(featured) = pages.get(name).and_then(|p| found.get(p.as_str())) else { continue };
+        // Weapon banners are often titled after their weapon, which needn't be said twice.
+        let new: Vec<&str> = featured.iter().map(String::as_str).filter(|f| !name.contains(f)).collect();
+        if !new.is_empty() {
+            *name = format!("{name}: {}", new.join(", "));
+        }
+    }
+    Ok(())
+}
+
+/// Atlas's servant names in English, which cover JP-only servants too.
+const FGO_SERVANTS: &str = "https://api.atlasacademy.io/export/JP/basic_servant_lang_en.json";
+
+/// Appends each open summon's featured servants (with class, to tell variants apart) to its name.
+/// The gacha export gives only servant ids, so `servants` is Atlas's basic servant list.
+fn add_fgo_featured(gacha: &str, servants: &serde_json::Value, groups: &mut [Group]) {
+    let by_id: HashMap<i64, String> = servants
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|s| {
+            let mut class = s["className"].as_str()?.to_string();
+            class.get_mut(..1)?.make_ascii_uppercase();
+            Some((s["id"].as_i64()?, format!("{} ({class})", s["name"].as_str()?)))
+        })
+        .collect();
+    let entries: Vec<serde_json::Value> = serde_json::from_str(gacha).unwrap_or_default();
+    let featured: HashMap<String, String> = entries
+        .iter()
+        .filter_map(|g| {
+            let names: Vec<&str> = g["featuredSvtIds"].as_array()?.iter().filter_map(|id| by_id.get(&id.as_i64()?).map(String::as_str)).collect();
+            (!names.is_empty()).then(|| (g["name"].as_str().unwrap_or("?").replace('\n', ""), names.join(", ")))
+        })
+        .collect();
+    for (_, name) in groups.iter_mut().flat_map(|g| &mut g.banners) {
+        if let Some(servants) = featured.get(name) {
+            *name = format!("{name}: {servants}");
+        }
+    }
+}
+
+/// "Version 4.7" as (4, 7), so that 4.10 sorts after 4.9.
+fn version_number(version: &str) -> Option<(u32, u32)> {
+    let (major, minor) = version.strip_prefix("Version ")?.trim().split_once('.')?;
+    Some((major.parse().ok()?, minor.parse().ok()?))
+}
+
+/// Keeps only the groups of the highest version listed. The HSR wiki's "Current" section also holds
+/// the open-ended collaboration warps of older versions, which this drops.
+fn keep_latest_version(groups: &mut Vec<Group>) {
+    let latest = groups.iter().filter_map(|g| version_number(&g.version)).max();
+    groups.retain(|g| version_number(&g.version) == latest);
+}
+
 /// Builds the reply for `/banner`. `Err` is a plain message for the user.
 pub async fn embed_for(http: &reqwest::Client, key: &str) -> Result<CreateEmbed, String> {
     let source = GAMES.iter().find(|g| g.key == key).ok_or_else(|| format!("Unknown game `{key}` for `/banner`."))?;
@@ -1015,12 +1120,29 @@ pub async fn embed_for(http: &reqwest::Client, key: &str) -> Result<CreateEmbed,
         Layout::AzurLane => azur_lane_groups(http, source, &html, today).await,
         _ => parse_for(source, &html),
     };
-    let groups: Vec<Group> = parsed
+    let mut groups: Vec<Group> = parsed
         .into_iter()
         .filter(|g| g.start.map_or(true, |s| s <= today) && g.end.map_or(true, |e| e >= today))
         .collect();
+    if source.key == "hsr" {
+        keep_latest_version(&mut groups);
+    }
     if groups.is_empty() {
         return Err(format!("No current {} banners are listed by the {}.", source.name, source.wiki));
+    }
+    // Banner titles alone don't say who is on them. If this lookup fails, the titles still show.
+    let featured: Result<()> = match source.layout {
+        Layout::Fandom => add_fandom_featured(http, source, &html, &mut groups).await,
+        Layout::AtlasFgo => async {
+            let servants = http.get(FGO_SERVANTS).send().await?.error_for_status()?.json().await?;
+            add_fgo_featured(&html, &servants, &mut groups);
+            Ok(())
+        }
+        .await,
+        _ => Ok(()),
+    };
+    if let Err(e) = featured {
+        tracing::warn!("banner {key} featured names: {e:#}");
     }
 
     let mut lines = Vec::new();
@@ -1084,6 +1206,31 @@ mod tests {
         assert_eq!(groups[0].banners, vec![("Summon".to_string(), "Pickup A".to_string()), ("Charge Summon".to_string(), "Pickup B".to_string())]);
         assert_eq!(groups[0].end, Some((now_s + 3600 + 9 * 3600).div_euclid(86_400)));
         assert!(groups[0].end_label.ends_with("JST"));
+    }
+
+    #[test]
+    fn reads_featured_names_from_banner_pages() {
+        let event = "{{Warp Pool\n|character_5_F = Acheron; Jing Yuan\n|character_4_F = Asta\n|character_5 = Bailu\n}}";
+        assert_eq!(featured_in_wikitext(event), vec!["Acheron", "Jing Yuan"]);
+        let listed = "** 5-Star Characters: [[Varesa]], [[Chasca]]\n** 5-Star Weapons: [[Red Spring|Spring]]\n** 4-Star Characters: [[Ifa]]";
+        assert_eq!(featured_in_wikitext(listed), vec!["Varesa", "Chasca", "Spring"]);
+    }
+
+    #[test]
+    fn fgo_banners_name_their_servants() {
+        let gacha = r#"[{"name":"Pickup\nSummon","featuredSvtIds":[1,2]}]"#;
+        let servants = serde_json::json!([{"id":1,"name":"Ishtar","className":"archer"}]);
+        let mut groups = vec![Group { version: "Summons".into(), start: None, end: None, end_label: String::new(), banners: vec![("Summon".into(), "PickupSummon".into())] }];
+        add_fgo_featured(gacha, &servants, &mut groups);
+        assert_eq!(groups[0].banners[0].1, "PickupSummon: Ishtar (Archer)");
+    }
+
+    #[test]
+    fn keeps_only_the_latest_version() {
+        let group = |version: &str| Group { version: version.to_string(), start: None, end: None, end_label: String::new(), banners: Vec::new() };
+        let mut groups = vec![group("Version 4.9"), group("Version 4.10"), group("Version 4.10"), group("Version 3.4")];
+        keep_latest_version(&mut groups);
+        assert_eq!(groups, vec![group("Version 4.10"), group("Version 4.10")]);
     }
 
     #[test]
