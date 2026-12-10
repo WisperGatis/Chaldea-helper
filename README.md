@@ -342,6 +342,24 @@ Multi-arch image (x86-64 + ARM64 + ARMv7) in one go:
 docker buildx build --platform linux/amd64,linux/arm64,linux/arm/v7 -t chaldea-helper .
 ```
 
+**Nix / NixOS** (flakes must be enabled)
+```bash
+nix develop                  # shell with cargo, rustc, clippy, rustfmt, rust-analyzer
+nix build                    # ./result/bin/chaldea-helper (runs the offline tests)
+nix build .#aarch64          # cross-build for 64-bit Pi OS (.#armv7 for 32-bit)
+```
+With [direnv](https://direnv.net), `direnv allow` loads the dev shell when you enter the repo. The cross-built binaries link against the Nix store, so copy them with `nix copy` to a machine that has Nix. For Pi OS, use the pre-built binaries above.
+
+To run it as a NixOS service, add this repo as a flake input and import the module:
+```nix
+imports = [ inputs.chaldea-helper.nixosModules.default ];
+services.chaldea-helper = {
+  enable = true;
+  environmentFile = "/etc/chaldea-helper.env";  # DISCORD_TOKEN=..., chmod 600
+  settings.CHECK_INTERVAL_HOURS = "1";          # optional, non-secret only
+};
+```
+
 **systemd**: see `chaldea-helper.service` (keeps env vars in `/etc/chaldea-helper.env`, outside the repo).
 
 ## Roadmap

@@ -5,3 +5,6 @@ guilds.json
 userspace.json
 codes.json
 data/
+/result
+/result-*
+/.direnv/
