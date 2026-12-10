@@ -103,6 +103,11 @@ fn str_opt<'a>(opts: &[ResolvedOption<'a>], name: &str) -> Option<&'a str> {
     })
 }
 
+/// Mention settings for command replies. Replies can repeat what a user typed, so nothing in them may ping.
+fn no_pings() -> CreateAllowedMentions {
+    CreateAllowedMentions::new()
+}
+
 /// A reply that is one short line of text. Discord content is capped, so long text is cut.
 fn say(s: impl Into<String>) -> EditInteractionResponse {
     EditInteractionResponse::new().content(crate::patchnotes::truncate(&s.into(), 1900))
@@ -813,7 +818,7 @@ impl EventHandler for Handler {
                     Ok(embed) => EditInteractionResponse::new().embed(embed),
                     Err(msg) => EditInteractionResponse::new().content(msg),
                 };
-                if let Err(e) = cmd.edit_response(&ctx.http, edit).await {
+                if let Err(e) = cmd.edit_response(&ctx.http, edit.allowed_mentions(no_pings())).await {
                     warn!("redeem-code reply failed: {e:#}");
                 }
             }
@@ -824,13 +829,13 @@ impl EventHandler for Handler {
                     return;
                 }
                 let edit = self.userspace_reply(&cmd).await;
-                if let Err(e) = cmd.edit_response(&ctx.http, edit).await {
+                if let Err(e) = cmd.edit_response(&ctx.http, edit.allowed_mentions(no_pings())).await {
                     warn!("userspace reply failed: {e:#}");
                 }
             }
             // /status only reads the in-memory health registry, so it replies at once without deferring.
             Interaction::Command(cmd) if cmd.data.name == "status" => {
-                let reply = CreateInteractionResponseMessage::new().embed(crate::health::embed());
+                let reply = CreateInteractionResponseMessage::new().embed(crate::health::embed()).allowed_mentions(no_pings());
                 if let Err(e) = cmd.create_response(&ctx.http, CreateInteractionResponse::Message(reply)).await {
                     warn!("status reply failed: {e:#}");
                 }
@@ -848,7 +853,7 @@ impl EventHandler for Handler {
                     Ok(embed) => EditInteractionResponse::new().embed(embed),
                     Err(msg) => EditInteractionResponse::new().content(msg),
                 };
-                if let Err(e) = cmd.edit_response(&ctx.http, edit).await {
+                if let Err(e) = cmd.edit_response(&ctx.http, edit.allowed_mentions(no_pings())).await {
                     warn!("banner reply failed: {e:#}");
                 }
             }
@@ -864,14 +869,14 @@ impl EventHandler for Handler {
                 });
                 let cache = crate::events::EventCache::read(&self.events_path).await;
                 let embed = crate::events::live_embed(&cache, crate::events::now(), game.as_deref());
-                if let Err(e) = cmd.edit_response(&ctx.http, EditInteractionResponse::new().embed(embed)).await {
+                if let Err(e) = cmd.edit_response(&ctx.http, EditInteractionResponse::new().embed(embed).allowed_mentions(no_pings())).await {
                     warn!("events reply failed: {e:#}");
                 }
             }
             // /config replies privately (ephemeral) and needs no deferral, since it doesn't do any network work.
             Interaction::Command(cmd) if cmd.data.name == "config" => {
                 let text = self.config_command(&cmd).await;
-                let reply = CreateInteractionResponseMessage::new().content(text).ephemeral(true);
+                let reply = CreateInteractionResponseMessage::new().content(text).ephemeral(true).allowed_mentions(no_pings());
                 if let Err(e) = cmd.create_response(&ctx.http, CreateInteractionResponse::Message(reply)).await {
                     warn!("config reply failed: {e:#}");
                 }
@@ -926,7 +931,7 @@ impl EventHandler for Handler {
                     Ok(embeds) => EditInteractionResponse::new().embeds(embeds),
                     Err(msg) => EditInteractionResponse::new().content(msg),
                 };
-                if let Err(e) = cmd.edit_response(&ctx.http, edit).await {
+                if let Err(e) = cmd.edit_response(&ctx.http, edit.allowed_mentions(no_pings())).await {
                     warn!("reply failed: {e:#}");
                 }
             }
@@ -1013,6 +1018,7 @@ impl Handler {
     /// Changes one server's settings, then saves. Returns a message for the admin on failure.
     /// Changes one user's userspace under the lock, then saves the file. Returns what `f` returned.
     async fn spaces_update<T>(&self, user: u64, f: impl FnOnce(&mut crate::userspace::Space) -> T) -> Result<T, String> {
+        let _saving = guilds::SAVE_LOCK.lock().await;
         let (out, path, bytes) = {
             let mut store = self.spaces.write().unwrap();
             let out = store.update(user, f);
@@ -1181,6 +1187,7 @@ impl Handler {
 
     /// Writes all server settings to `guilds.json`. The lock is released before the file write.
     async fn save_guilds(&self) -> anyhow::Result<()> {
+        let _saving = guilds::SAVE_LOCK.lock().await;
         let (path, bytes) = {
             let store = self.guilds.read().unwrap();
             (store.path().to_path_buf(), store.to_bytes())

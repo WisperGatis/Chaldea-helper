@@ -317,10 +317,14 @@ impl Store {
     /// Reads `userspace.json`. A missing or unreadable file starts empty.
     pub async fn load(path: PathBuf) -> Self {
         let users = match tokio::fs::read(&path).await {
-            Ok(b) => serde_json::from_slice(&b).unwrap_or_else(|e| {
-                tracing::warn!("could not parse {}: {e}; starting with no userspaces", path.display());
-                BTreeMap::new()
-            }),
+            Ok(b) => match serde_json::from_slice(&b) {
+                Ok(v) => v,
+                Err(e) => {
+                    tracing::warn!("could not parse {}: {e}; starting with no userspaces", path.display());
+                    crate::guilds::set_aside(&path).await;
+                    BTreeMap::new()
+                }
+            },
             Err(_) => BTreeMap::new(),
         };
         Self { path, users }

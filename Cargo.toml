@@ -11,10 +11,18 @@ regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-serenity = { version = "0.12", default-features = false, features = ["http", "model", "rustls_backend", "client", "gateway"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "fs", "signal"] }
+serenity = { version = "0.12", default-features = false, features = ["http", "model", "native_tls_backend", "client", "gateway"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "fs", "signal", "sync"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+# serenity's native TLS backend needs OpenSSL on Linux. Builds use the system library unless the
+# vendored-openssl feature below is on.
+[target.'cfg(target_os = "linux")'.dependencies]
+openssl = { version = "0.10", optional = true }
+
+[features]
+# Compile OpenSSL from source and link it statically: for cross-builds and release binaries.
+vendored-openssl = ["dep:openssl", "openssl/vendored"]
 
 [profile.release]
 lto = true

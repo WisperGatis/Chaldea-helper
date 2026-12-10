@@ -5,7 +5,17 @@ on:
     tags: ["v*"]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
+  audit:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: rustup update stable && cargo install cargo-audit --locked
+      - run: cargo audit
+
   build:
     strategy:
       fail-fast: false
@@ -19,7 +29,7 @@ jobs:
           - { name: macos-aarch64, os: macos-latest, target: aarch64-apple-darwin }
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Cross toolchain
         if: matrix.pkg
         run: sudo apt-get update && sudo apt-get install -y ${{ matrix.pkg }}
@@ -30,14 +40,16 @@ jobs:
           if [ -n "${{ matrix.cc }}" ]; then
             export CC_$(echo ${{ matrix.target }} | tr '-' '_')=${{ matrix.cc }}
           fi
-          cargo build --release --target ${{ matrix.target }}
+          # Linux binaries carry their own OpenSSL, so they don't depend on the host's version.
+          # The feature does nothing on Windows and macOS, which use the system TLS library.
+          cargo build --release --locked --features vendored-openssl --target ${{ matrix.target }}
       - name: Package
         shell: bash
         run: |
           mkdir out
           cp target/${{ matrix.target }}/release/chaldea-helper${{ matrix.ext }} out/
           cp .env.example README.md out/
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: chaldea-helper-${{ matrix.name }}
           path: out/
@@ -49,7 +61,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with: { path: dist }
       - name: Zip and publish
         env:

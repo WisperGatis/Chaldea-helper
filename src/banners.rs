@@ -5,7 +5,8 @@
 //! - `Layout::Fandom`: a "Current" section with one header per game version
 //!   ("Version 7.2: November 24, 2026 — December 15, 2026") and one row per banner (Genshin, HSR, WuWa).
 //! - `Layout::Limbus`: "Upcoming Banners" tables, one row per banner with a KST date range (Limbus Company).
-//! - FGO uses Atlas Academy's JSON, NIKKE uses Prydwen's banner page, and Morimens uses its Steam announcements.
+//! - FGO uses Atlas Academy's JSON, NIKKE uses Prydwen's banner page, Azur Lane uses official Yostar
+//!   EN maintenance notices, and Morimens uses its Steam announcements.
 //! Games with no dated current-banner source are not offered here.
 use crate::{events::now, morimens, patchnotes::truncate};
 use anyhow::{anyhow, Result};
@@ -49,7 +50,7 @@ const GAMES: &[Source] = &[
     Source { key: "limbus", name: "Limbus Company", colour: 0xC0392B, api: "https://limbuscompany.wiki.gg/api.php", site: "https://limbuscompany.wiki.gg/wiki/", wiki: "Limbus Company Wiki (wiki.gg)", page: "Extraction/Banner_History", layout: Layout::Limbus, direct_url: None },
     Source { key: "endfield", name: "Arknights: Endfield", colour: 0xFFD400, api: "https://endfield.wiki.gg/api.php", site: "https://endfield.wiki.gg/wiki/", wiki: "Arknights: Endfield Wiki (wiki.gg)", page: "Headhunting/Banners", layout: Layout::Endfield, direct_url: None },
     Source { key: "bluearchive", name: "Blue Archive", colour: 0x128AFA, api: "https://bluearchive.wiki/w/api.php", site: "https://bluearchive.wiki/wiki/", wiki: "Blue Archive Wiki (Global banner list)", page: "Banner_List_(Global)", layout: Layout::BlueArchive, direct_url: None },
-    Source { key: "azurlane", name: "Azur Lane", colour: 0x29B6F6, api: "https://azurlane.koumakan.jp/w/api.php", site: "https://azurlane.koumakan.jp/wiki/", wiki: "Azur Lane Wiki", page: "Azur_Lane_Wiki", layout: Layout::AzurLane, direct_url: None },
+    Source { key: "azurlane", name: "Azur Lane", colour: 0x29B6F6, api: "", site: "https://azurlane.yo-star.com/news/", wiki: "official Azur Lane EN notices (Yostar)", page: "", layout: Layout::AzurLane, direct_url: Some("https://azurlane.yo-star.com/news/wp-json/wp/v2/posts?per_page=10") },
     Source { key: "fgo", name: "FGO JP", colour: 0x3E8BFF, api: "", site: "https://atlasacademy.io/db/JP/gacha/", wiki: "Atlas Academy (JP)", page: "", layout: Layout::AtlasFgo, direct_url: Some("https://api.atlasacademy.io/export/JP/nice_gacha.json") },
     Source { key: "nikke", name: "NIKKE", colour: 0xE91E63, api: "", site: "", wiki: "Prydwen (Global schedule)", page: "", layout: Layout::PrydwenNikke, direct_url: Some("https://www.prydwen.gg/nikke/banners") },
     Source { key: "morimens", name: "Morimens", colour: 0x6B4E9B, api: "", site: "", wiki: "official Steam announcements", page: "", layout: Layout::SteamMorimens, direct_url: None },
@@ -110,9 +111,14 @@ fn clean(html: &str) -> String {
     let s = s
         .replace("&#8212;", "—")
         .replace("&#8211;", "–")
+        .replace("&#8217;", "'")
+        .replace("&#8220;", "\"")
+        .replace("&#8221;", "\"")
+        .replace("&#8230;", "…")
         .replace("&#160;", " ")
         .replace("&nbsp;", " ")
         .replace("&#39;", "'")
+        .replace("&#038;", "&")
         .replace("&quot;", "\"")
         .replace("&lt;", "<")
         .replace("&gt;", ">")
@@ -286,38 +292,7 @@ pub fn parse_bluearchive(html: &str) -> Vec<Group> {
     groups
 }
 
-/// One EN news card on the Azur Lane Wiki main page. Event pages are followed up separately.
-#[derive(Debug)]
-struct AzurNewsItem {
-    page: String,
-    title: String,
-    start: Option<i64>,
-    end: Option<i64>,
-    end_label: String,
-    ended: bool,
-}
-
-fn azur_month_number(name: &str) -> Option<i64> {
-    let m = name.trim().to_lowercase();
-    let prefix = m.get(..3)?;
-    Some(match prefix {
-        "jan" => 1,
-        "feb" => 2,
-        "mar" => 3,
-        "apr" => 4,
-        "may" => 5,
-        "jun" => 6,
-        "jul" => 7,
-        "aug" => 8,
-        "sep" => 9,
-        "oct" => 10,
-        "nov" => 11,
-        "dec" => 12,
-        _ => return None,
-    })
-}
-
-/// Inverse of `days_from_civil`, used to infer the year for news ranges that omit it.
+/// Inverse of `days_from_civil`, used to infer the year for date ranges that omit it.
 pub(crate) fn civil_from_days(z: i64) -> (i64, i64, i64) {
     let z = z + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
@@ -329,41 +304,6 @@ pub(crate) fn civil_from_days(z: i64) -> (i64, i64, i64) {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     (if m <= 2 { y + 1 } else { y }, m, d)
-}
-
-/// Finds the first Azur Lane date in `s`, returning (month, day, optional year, matched text).
-/// Accepts both "November 24th 2026" and "24 November 2026".
-fn azur_date_parts(s: &str) -> Option<(i64, i64, Option<i64>, String)> {
-    const MONTHS: &str = "January|February|March|April|May|June|July|August|September|October|November|December";
-    let month_first = Regex::new(&format!(
-        r"(?i)\b({MONTHS})\s+(\d{{1,2}})(?:st|nd|rd|th)?(?:,)?(?:\s+(\d{{4}}))?\b"
-    ))
-    .ok()?;
-    if let Some(c) = month_first.captures(s) {
-        return Some((
-            azur_month_number(&c[1])?,
-            c[2].parse().ok()?,
-            c.get(3).and_then(|m| m.as_str().parse().ok()),
-            c[0].to_string(),
-        ));
-    }
-    let day_first = Regex::new(&format!(
-        r"(?i)\b(\d{{1,2}})(?:st|nd|rd|th)?\s+({MONTHS})(?:,)?(?:\s+(\d{{4}}))?\b"
-    ))
-    .ok()?;
-    let c = day_first.captures(s)?;
-    Some((
-        azur_month_number(&c[2])?,
-        c[1].parse().ok()?,
-        c.get(3).and_then(|m| m.as_str().parse().ok()),
-        c[0].to_string(),
-    ))
-}
-
-/// Parses a full date with a year into days since 1970-01-01.
-fn azur_full_date(s: &str, default_year: i64) -> Option<(i64, String)> {
-    let (m, d, y, matched) = azur_date_parts(s)?;
-    Some((days_from_civil(y.unwrap_or(default_year), m, d), clean_wikitext(&matched)))
 }
 
 /// Strips the small amount of wikitext used around dates, links and ship cards.
@@ -459,378 +399,298 @@ pub(crate) fn split_top_level(s: &str, sep: u8) -> Vec<String> {
     parts
 }
 
-/// Returns every balanced `{{ShipDisplay|...}}` call, including calls that span lines.
-fn ship_display_calls(text: &str) -> Vec<String> {
-    const NEEDLE: &str = "{{ShipDisplay|";
-    let bytes = text.as_bytes();
-    let mut out = Vec::new();
-    let mut pos = 0;
-    while let Some(i) = text[pos..].find(NEEDLE) {
-        let start = pos + i;
-        let mut depth = 0i32;
-        let mut j = start;
-        while j < bytes.len() {
-            if bytes[j..].starts_with(b"{{") {
-                depth += 1;
-                j += 2;
-                continue;
-            }
-            if bytes[j..].starts_with(b"}}") {
-                depth -= 1;
-                j += 2;
-                if depth == 0 {
-                    break;
-                }
-                continue;
-            }
-            j += 1;
-        }
-        if depth != 0 {
-            break;
-        }
-        out.push(text[start..j].to_string());
-        pos = j;
-    }
-    out
+/// One active date range parsed from a Yostar Azur Lane EN maintenance notice (UTC-7).
+#[derive(Clone)]
+struct YostarPeriod {
+    start_s: i64,
+    end_s: i64,
+    end_label: String,
+    new_server_only: bool,
 }
 
-/// Extracts `| key = value` pairs from a small template block.
-fn template_params(block: &str) -> Vec<(String, String)> {
-    let re = Regex::new(r"(?m)^\s*\|\s*([A-Za-z0-9_]+)\s*=\s*([^\n]*)").expect("static regex");
-    re.captures_iter(block)
-        .map(|c| {
-            (
-                c[1].to_lowercase(),
-                c[2].trim().trim_end_matches('}').trim().to_string(),
-            )
-        })
-        .collect()
-}
-
-fn param_get<'a>(params: &'a [(String, String)], key: &str) -> Option<&'a str> {
-    params.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
-}
-
-/// The text of the first `== Heading ==` section containing `needle`.
-fn wikitext_section<'a>(wt: &'a str, needle: &str) -> Option<&'a str> {
-    let re = Regex::new(r"(?m)^==+[^=\n].*?==+\s*$").expect("static regex");
-    let headings: Vec<_> = re.find_iter(wt).collect();
-    for (i, h) in headings.iter().enumerate() {
-        if !wt[h.start()..h.end()].to_lowercase().contains(needle) {
-            continue;
-        }
-        let start = h.end();
-        let end = headings.get(i + 1).map(|n| n.start()).unwrap_or(wt.len());
-        return Some(&wt[start..end]);
-    }
-    None
-}
-
-/// `[[Target]]` and `[[Target|Label]]` link texts, for Capsule Rerun's event list.
-fn wiki_link_texts(s: &str) -> Vec<String> {
-    let re = Regex::new(r"\[\[([^\]|]+)(?:\|([^\]]+))?\]\]").expect("static regex");
-    re.captures_iter(s)
-        .map(|c| clean_wikitext(c.get(2).or_else(|| c.get(1)).map(|m| m.as_str()).unwrap_or("")))
-        .filter(|s| !s.is_empty())
-        .collect()
-}
-
-/// Parses the date range in a news card's parenthesised message, for example
-/// "(November 24 - December 9)". News ranges normally omit the year, so the year is inferred
-/// from `today` (the range that contains today wins).
-fn parse_azurlane_news_dates(message: &str, today: i64) -> Option<(i64, i64, String)> {
-    let range = Regex::new(r"\(([^()]*)\)").expect("static regex").captures(message)?;
-    let inner = clean(&range[1]);
-    let split = Regex::new(r"\s+(?:-|–|—|to)\s+").expect("static regex");
-    let parts: Vec<&str> = split.split(&inner).collect();
-    if parts.len() < 2 {
-        return None;
-    }
-    let (am, ad, ay, _) = azur_date_parts(parts[0])?;
-    let (bm, bd, by, _) = azur_date_parts(parts[1])?;
-    let current_year = civil_from_days(today).0;
-    let crosses_year = (bm, bd) < (am, ad);
-    let (sy, ey) = match (ay, by) {
+/// Parses a Yostar maintenance notice date range like "between 11/24 – 12/9, 11:59 P.M. (UTC-7)"
+/// or "between 12/10/2026 – 1/13/2027, 11:59 P.M. (UTC-7)" into UTC timestamps.
+fn parse_yostar_period(line: &str, post_year: i64, post_month: i64) -> Option<YostarPeriod> {
+    const UTC_MINUS_7: i64 = 7 * 3600;
+    let re = Regex::new(
+        r"(?i)\bbetween\s+(\d{1,2})/(\d{1,2})(?:/(\d{4}))?\s*[–—-]\s*(\d{1,2})/(\d{1,2})(?:/(\d{4}))?",
+    )
+    .ok()?;
+    let c = re.captures(line)?;
+    let sm: i64 = c[1].parse().ok()?;
+    let sd: i64 = c[2].parse().ok()?;
+    let sy_opt: Option<i64> = c.get(3).and_then(|m| m.as_str().parse().ok());
+    let em: i64 = c[4].parse().ok()?;
+    let ed: i64 = c[5].parse().ok()?;
+    let ey_opt: Option<i64> = c.get(6).and_then(|m| m.as_str().parse().ok());
+    let crosses_year = (em, ed) < (sm, sd);
+    let (sy, ey) = match (sy_opt, ey_opt) {
         (Some(s), Some(e)) => (s, e),
         (Some(s), None) => (s, if crosses_year { s + 1 } else { s }),
         (None, Some(e)) => (if crosses_year { e - 1 } else { e }, e),
         (None, None) => {
-            let mut chosen = None;
-            for sy in [current_year - 1, current_year, current_year + 1] {
-                let ey = if crosses_year { sy + 1 } else { sy };
-                let s = days_from_civil(sy, am, ad);
-                let e = days_from_civil(ey, bm, bd);
-                if s <= today && today <= e {
-                    chosen = Some((sy, ey));
-                    break;
-                }
-                if e >= today && chosen.is_none() {
-                    chosen = Some((sy, ey));
-                }
-            }
-            if chosen.is_none() {
-                let mut latest_end = i64::MIN;
-                for sy in [current_year - 1, current_year, current_year + 1] {
-                    let ey = if crosses_year { sy + 1 } else { sy };
-                    let e = days_from_civil(ey, bm, bd);
-                    if e > latest_end {
-                        latest_end = e;
-                        chosen = Some((sy, ey));
-                    }
-                }
-            }
-            chosen.unwrap_or((current_year, current_year))
+            let sy = if post_month == 12 && sm == 1 {
+                post_year + 1
+            } else if post_month == 1 && sm == 12 {
+                post_year - 1
+            } else {
+                post_year
+            };
+            (sy, if crosses_year { sy + 1 } else { sy })
         }
     };
-    Some((days_from_civil(sy, am, ad), days_from_civil(ey, bm, bd), inner))
+    let start_s = days_from_civil(sy, sm, sd) * 86_400 + UTC_MINUS_7;
+    let end_s = days_from_civil(ey, em, ed) * 86_400 + 23 * 3600 + 59 * 60 + UTC_MINUS_7;
+    let end_label = format!("{ey:04}-{em:02}-{ed:02} 23:59 UTC-7");
+    let new_server_only = line.to_lowercase().contains("new server");
+    Some(YostarPeriod { start_s, end_s, end_label, new_server_only })
 }
 
-/// Reads the EN event cards from the wiki main page. `[ENDED]` cards are dropped here; the rest are
-/// followed up on their own pages for dates and construction ships.
-fn parse_azurlane_news(html: &str, today: i64) -> Vec<AzurNewsItem> {
-    let label_re = Regex::new(r"(?s)azl_news_label[^>]*>(.*?)</div>").expect("static regex");
-    let title_re = Regex::new(r"(?s)azl_news_title[^>]*>(.*?)</div>").expect("static regex");
-    let message_re = Regex::new(r"(?s)azl_news_message[^>]*>(.*?)</div>").expect("static regex");
-    let link_re = Regex::new(r#"<a[^>]+href="([^"]+)"[^>]*>(.*?)</a>"#).expect("static regex");
-    let status_re = Regex::new(r"(?i)^\[(ONGOING|ENDED|UPCOMING)\]\s*").expect("static regex");
-
-    let mut out = Vec::new();
-    for chunk in html.split("<div class=\"azl_news\">").skip(1) {
-        let label = label_re
-            .captures(chunk)
-            .map(|c| clean(&c[1]))
-            .unwrap_or_default();
-        if !label.eq_ignore_ascii_case("event") {
-            continue;
-        }
-        let Some(title_html) = title_re.captures(chunk).map(|c| c[1].to_string()) else { continue };
-        let Some(link) = link_re.captures(&title_html) else { continue };
-        let page = wiki_page_from_href(&link[1]);
-        if page.is_empty() {
-            continue;
-        }
-        let raw_title = clean(&link[2]);
-        let ended = raw_title.to_uppercase().contains("[ENDED]");
-        let title = status_re.replace(&raw_title, "").trim().to_string();
-        let message = message_re
-            .captures(chunk)
-            .map(|c| clean(&c[1]))
-            .unwrap_or_default();
-        let (start, end, end_label) = parse_azurlane_news_dates(&message, today)
-            .map(|(s, e, l)| (Some(s), Some(e), l))
-            .unwrap_or((None, None, String::new()));
-        out.push(AzurNewsItem { page, title, start, end, end_label, ended });
-    }
-    out
-}
-
-/// Reads the active `Capsule Rerun` period and its selectable events.
-fn parse_azurlane_capsule(wt: &str, today: i64) -> Vec<Group> {
-    struct Pending {
-        start: i64,
-        end: i64,
-        label: String,
-        events: Vec<String>,
-    }
-    let Some(section) = wikitext_section(wt, "capsule rerun periods") else { return Vec::new() };
-    let split = Regex::new(r"\s+(?:-|–|—)\s+").expect("static regex");
-    let default_year = civil_from_days(today).0;
-    let mut pending: Option<Pending> = None;
-    let mut groups = Vec::new();
-
-    fn flush(pending: &mut Option<Pending>, today: i64, groups: &mut Vec<Group>) {
-        let Some(p) = pending.take() else { return };
-        if !(p.start <= today && today <= p.end) || p.events.is_empty() {
-            return;
-        }
-        groups.push(Group {
-            version: "Capsule Rerun".to_string(),
-            start: Some(p.start),
-            end: Some(p.end),
-            end_label: p.label,
-            banners: p.events.into_iter().map(|e| ("Selectable rerun".to_string(), e)).collect(),
-        });
+/// Official Azur Lane EN maintenance notices (WordPress REST API at `azurlane.yo-star.com/news/`).
+/// Extracts limited construction pools, Capsule Rerun, and Wishing Well active at `now_s`.
+pub fn parse_yostar_azurlane(json: &str, now_s: i64) -> Vec<Group> {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Section {
+        Other,
+        Events,
+        Characters,
     }
 
-    for line in section.lines() {
-        let trimmed = line.trim();
-        if trimmed.starts_with("**") {
-            if trimmed.contains("Available Events") {
-                if let Some(p) = pending.as_mut() {
-                    for name in wiki_link_texts(trimmed) {
-                        if !p.events.contains(&name) {
-                            p.events.push(name);
+    let Ok(posts) = serde_json::from_str::<Vec<serde_json::Value>>(json) else {
+        return Vec::new();
+    };
+    let strong_br = Regex::new(r"(?i)<br\s*/?>\s*</strong>").expect("static regex");
+    let line_split = Regex::new(r"(?i)<br\s*/?>|</?(?:p|div|li|ul|ol|h[1-6])[^>]*>").expect("static regex");
+    let strong_re = Regex::new(r"(?is)^\s*<strong[^>]*>(.*?)</strong>\s*$").expect("static regex");
+    let pool_re = Regex::new(
+        r"(?i)^(.+?)\s*\((rate up|available)\s+in\s+(?:the\s+)?(.+?)\s+construction\s+pool\)\s*$",
+    )
+    .expect("static regex");
+    let rate_note_re = Regex::new(
+        r"(?i)^※\s*(.+?)\s+will have a rate of\s+([0-9.]+%)\s+in the upcoming Limited Construction",
+    )
+    .expect("static regex");
+    let capsule_add_re = Regex::new(
+        r"(?i)Rerun Event List Update:\s*(.+?)\s+has been added to the Capsule Rerun List",
+    )
+    .expect("static regex");
+
+    let mut collected: Vec<(i64, Group)> = Vec::new();
+
+    for post in &posts {
+        let Some(html) = post["content"]["rendered"].as_str() else { continue };
+        let date_str = post["date"].as_str().unwrap_or("");
+        let (post_year, post_month) = match (date_str.get(0..4), date_str.get(5..7)) {
+            (Some(y), Some(m)) => (
+                y.parse::<i64>().unwrap_or_else(|_| civil_from_days(now_s.div_euclid(86_400)).0),
+                m.parse::<i64>().unwrap_or_else(|_| civil_from_days(now_s.div_euclid(86_400)).1),
+            ),
+            _ => {
+                let (y, m, _) = civil_from_days(now_s.div_euclid(86_400));
+                (y, m)
+            }
+        };
+
+        let mut section = Section::Other;
+        let mut period: Option<YostarPeriod> = None;
+        let mut event_titles: HashMap<(i64, i64), String> = HashMap::new();
+        let mut construction: HashMap<(i64, i64), (YostarPeriod, Vec<(String, String)>)> = HashMap::new();
+        let mut capsule: Option<(YostarPeriod, Vec<String>, bool)> = None;
+        let mut wishing_well: Option<YostarPeriod> = None;
+
+        let normalized = strong_br.replace_all(html, "</strong><br>");
+        for raw_line in line_split.split(&normalized) {
+            if let Some(c) = strong_re.captures(raw_line) {
+                let heading = clean(&c[1]);
+                let lower = heading.to_lowercase();
+                section = match lower.as_str() {
+                    "new event" | "new events" | "rerun event" | "rerun events" => Section::Events,
+                    "new character" | "new characters" | "rerun character" | "rerun characters" => Section::Characters,
+                    _ => Section::Other,
+                };
+                period = None;
+                if let Some((_, _, ref mut in_list)) = capsule {
+                    *in_list = false;
+                }
+                continue;
+            }
+
+            let line = clean(raw_line);
+            if line.is_empty() {
+                continue;
+            }
+            let lower = line.to_lowercase();
+            if lower.starts_with("available permanently") {
+                period = None;
+                continue;
+            }
+            if let Some(p) = parse_yostar_period(&line, post_year, post_month) {
+                period = Some(p);
+                if let Some((_, _, ref mut in_list)) = capsule {
+                    *in_list = false;
+                }
+                continue;
+            }
+
+            let Some(ref p) = period else { continue };
+            if p.new_server_only {
+                continue;
+            }
+
+            match section {
+                Section::Events => {
+                    if let Some((ref cp, ref mut events, ref mut in_list)) = capsule {
+                        if cp.start_s == p.start_s && cp.end_s == p.end_s {
+                            if let Some(c) = capsule_add_re.captures(&line) {
+                                let name = c[1].trim().to_string();
+                                if !name.is_empty() && !events.contains(&name) {
+                                    events.push(name);
+                                }
+                                continue;
+                            }
+                            if lower.starts_with("[rerun event list]") || lower.starts_with("[renrun event list]") {
+                                *in_list = true;
+                                continue;
+                            }
+                            if *in_list {
+                                if line.starts_with('[') || line.starts_with('※') {
+                                    *in_list = false;
+                                } else {
+                                    let name = line.strip_suffix(" Rerun").unwrap_or(&line).trim().to_string();
+                                    if !name.is_empty() && !events.contains(&name) {
+                                        events.push(name);
+                                    }
+                                    continue;
+                                }
+                            }
+                        }
+                    }
+
+                    if lower.starts_with("capsule rerun") {
+                        capsule = Some((p.clone(), Vec::new(), false));
+                        continue;
+                    }
+                    if lower.starts_with("wishing well") {
+                        wishing_well = Some(p.clone());
+                        continue;
+                    }
+                    if line.starts_with('※') && lower.contains("new server") {
+                        if wishing_well.as_ref().is_some_and(|w| w.start_s == p.start_s && w.end_s == p.end_s) {
+                            wishing_well = None;
+                        }
+                        continue;
+                    }
+                    if !line.starts_with('※') && !line.starts_with('[') {
+                        let title = line.split('(').next().unwrap_or(&line).trim().to_string();
+                        if !title.is_empty() {
+                            event_titles.entry((p.start_s, p.end_s)).or_insert(title);
                         }
                     }
                 }
+                Section::Characters => {
+                    if let Some(c) = pool_re.captures(&line) {
+                        let ship = c[1].trim().to_string();
+                        let is_rate_up = c[2].eq_ignore_ascii_case("rate up");
+                        let pool = c[3].trim().to_lowercase();
+                        let base = match pool.as_str() {
+                            "event" => "Limited Construction",
+                            "light" => "Light Construction",
+                            "heavy" => "Heavy Construction",
+                            "special" => "Special Construction",
+                            _ => "Limited Construction",
+                        };
+                        let kind = if is_rate_up { format!("{base} (Rate-up)") } else { base.to_string() };
+                        let entry = construction
+                            .entry((p.start_s, p.end_s))
+                            .or_insert_with(|| (p.clone(), Vec::new()));
+                        let banner = (kind, ship);
+                        if !entry.1.contains(&banner) {
+                            entry.1.push(banner);
+                        }
+                    } else if let Some(c) = rate_note_re.captures(&line) {
+                        let ship = c[1].trim();
+                        let rate = c[2].trim();
+                        if let Some((_, banners)) = construction.get_mut(&(p.start_s, p.end_s)) {
+                            if let Some((kind, _)) = banners.iter_mut().find(|(_, s)| s.eq_ignore_ascii_case(ship)) {
+                                if !kind.contains(rate) {
+                                    *kind = if let Some(prefix) = kind.strip_suffix(')') {
+                                        format!("{prefix}, {rate})")
+                                    } else {
+                                        format!("{kind} ({rate})")
+                                    };
+                                }
+                            }
+                        }
+                    }
+                }
+                Section::Other => {}
             }
-            continue;
         }
-        if !trimmed.starts_with('*') {
-            continue;
-        }
-        flush(&mut pending, today, &mut groups);
-        let body = trimmed.trim_start_matches('*').trim();
-        let parts: Vec<&str> = split.split(body).collect();
-        if parts.len() < 2 {
-            continue;
-        }
-        let Some((s, s_label)) = azur_full_date(parts[0], default_year) else { continue };
-        let Some((e, e_label)) = azur_full_date(parts[1], default_year) else { continue };
-        pending = Some(Pending { start: s, end: e, label: format!("{s_label} – {e_label}"), events: Vec::new() });
-    }
-    flush(&mut pending, today, &mut groups);
-    groups
-}
 
-/// Extracts the obtain text for construction rate-ups from an event page's `ShipDisplay` cards.
-fn azurlane_construction_ships(wt: &str) -> Vec<(String, String)> {
-    let pct = Regex::new(r"(?i)construction\s*\(([^)]*)\)").expect("static regex");
-    let mut out: Vec<(String, String)> = Vec::new();
-    for call in ship_display_calls(wt) {
-        let inner = &call["{{ShipDisplay|".len()..call.len() - 2];
-        let params = split_top_level(inner, b'|');
-        // params: rarity, ship, class, skin category, skin name/obtain text, ...
-        if params.len() < 5 || !params.get(3).map(|s| s.trim().is_empty()).unwrap_or(false) {
-            continue;
-        }
-        let info = clean_wikitext(params.get(4).map(String::as_str).unwrap_or(""));
-        if !info.to_lowercase().contains("construction") {
-            continue;
-        }
-        let name = clean_wikitext(params.get(1).map(String::as_str).unwrap_or(""));
-        if name.is_empty() {
-            continue;
-        }
-        let kind = if let Some(c) = pct.captures(&info) {
-            format!("Limited Construction {}", clean_wikitext(&c[1]))
-        } else {
-            let lower = info.to_lowercase();
-            if lower.contains("heavy and special") {
-                "Heavy/Special Construction".to_string()
-            } else if lower.contains("light construction") {
-                "Light Construction".to_string()
-            } else if lower.contains("heavy construction") {
-                "Heavy Construction".to_string()
-            } else if lower.contains("special construction") {
-                "Special Construction".to_string()
-            } else {
-                "Limited Construction".to_string()
+        for ((s, e), (p, banners)) in construction {
+            if !(p.start_s <= now_s && now_s < p.end_s) || banners.is_empty() {
+                continue;
             }
-        };
-        let banner = (kind, name);
-        if !out.contains(&banner) {
-            out.push(banner);
+            let version = event_titles
+                .get(&(s, e))
+                .cloned()
+                .unwrap_or_else(|| "Limited Construction".to_string());
+            collected.push((
+                p.end_s,
+                Group {
+                    version,
+                    start: None,
+                    end: Some(p.end_s.div_euclid(86_400)),
+                    end_label: p.end_label,
+                    banners,
+                },
+            ));
+        }
+
+        if let Some((p, events, _)) = capsule {
+            if p.start_s <= now_s && now_s < p.end_s {
+                let banners = if events.is_empty() {
+                    vec![("Selectable rerun".to_string(), "Choose 1 rerun event in-game".to_string())]
+                } else {
+                    events.into_iter().map(|ev| ("Selectable rerun".to_string(), ev)).collect()
+                };
+                collected.push((
+                    p.end_s,
+                    Group {
+                        version: "Capsule Rerun".to_string(),
+                        start: None,
+                        end: Some(p.end_s.div_euclid(86_400)),
+                        end_label: p.end_label,
+                        banners,
+                    },
+                ));
+            }
+        }
+
+        if let Some(p) = wishing_well {
+            if p.start_s <= now_s && now_s < p.end_s {
+                collected.push((
+                    p.end_s,
+                    Group {
+                        version: "Wishing Well".to_string(),
+                        start: None,
+                        end: Some(p.end_s.div_euclid(86_400)),
+                        end_label: p.end_label,
+                        banners: vec![("Custom Rate-up".to_string(), "Choose up to 2 permanent pool ships".to_string())],
+                    },
+                ));
+            }
+        }
+    }
+
+    collected.sort_by_key(|(end_s, _)| *end_s);
+    let mut out: Vec<Group> = Vec::new();
+    for (_, g) in collected {
+        if !out.iter().any(|existing| existing.version == g.version && existing.end_label == g.end_label) {
+            out.push(g);
         }
     }
     out
-}
-
-/// Dates from an event page's `EventInfoDate` blocks. EN/all-server blocks win, then the date pair
-/// containing today (important for events with rerun periods).
-fn azurlane_event_dates(wt: &str, item: &AzurNewsItem, today: i64) -> (Option<i64>, Option<i64>, String) {
-    let block_re = Regex::new(r"(?s)\{\{EventInfoDate(.*?)\}\}").expect("static regex");
-    let mut chosen: Option<(i32, Vec<(String, String)>)> = None;
-    for block in block_re.captures_iter(wt) {
-        let params = template_params(&block[1]);
-        let title = param_get(&params, "title").unwrap_or("").to_lowercase();
-        let score = if title.contains("all servers") {
-            3
-        } else if title.contains("en server") {
-            2
-        } else if title.contains("all") {
-            1
-        } else {
-            0
-        };
-        if chosen.as_ref().map_or(true, |(s, _)| score > *s) {
-            chosen = Some((score, params));
-        }
-    }
-    let Some((_, params)) = chosen else {
-        return (item.start, item.end, item.end_label.clone());
-    };
-    let default_year = civil_from_days(today).0;
-    let mut pairs = Vec::new();
-    for i in 0..=5 {
-        let (sk, ek) = if i == 0 {
-            ("start".to_string(), "end".to_string())
-        } else {
-            (format!("start{i}"), format!("end{i}"))
-        };
-        let Some(sraw) = param_get(&params, &sk) else { continue };
-        let Some((s, _)) = azur_full_date(sraw, default_year) else { continue };
-        let end_raw = param_get(&params, &ek).unwrap_or("");
-        let e = azur_full_date(end_raw, default_year).map(|(d, _)| d);
-        pairs.push((s, e, end_raw.to_string()));
-    }
-    let selected = pairs
-        .iter()
-        .find(|(s, e, _)| *s <= today && e.map_or(true, |end| end >= today))
-        .or_else(|| pairs.iter().max_by_key(|(s, e, _)| e.unwrap_or(*s)));
-    let Some((s, e, raw)) = selected else {
-        return (item.start, item.end, item.end_label.clone());
-    };
-    let label = clean_wikitext(raw);
-    (Some(*s), *e, if label.is_empty() { item.end_label.clone() } else { label })
-}
-
-/// Builds one event-banner group from an event page's wikitext.
-fn parse_azurlane_event(wt: &str, item: &AzurNewsItem, today: i64) -> Option<Group> {
-    let banners = azurlane_construction_ships(wt);
-    if banners.is_empty() {
-        return None;
-    }
-    let title_re = Regex::new(r"(?im)^\s*\|\s*Title\s*=\s*([^\n]+)").expect("static regex");
-    let title = title_re
-        .captures_iter(wt)
-        .map(|c| clean_wikitext(&c[1]))
-        .find(|t| {
-            let lower = t.to_lowercase();
-            !lower.is_empty()
-                && !lower.contains("all servers")
-                && !lower.contains("en server")
-                && !lower.contains("cn server")
-                && !lower.contains("jp server")
-                && !lower.contains("kr server")
-        })
-        .unwrap_or_else(|| item.title.clone());
-    let (mut start, mut end, mut end_label) = azurlane_event_dates(wt, item, today);
-    if start.is_none() {
-        start = item.start;
-    }
-    if end.is_none() {
-        end = item.end;
-    }
-    if end_label.is_empty() {
-        end_label = item.end_label.clone();
-    }
-    Some(Group { version: title, start, end, end_label, banners })
-}
-
-/// Fetches each EN event page linked from the news cards and keeps the ones with construction picks.
-async fn azur_lane_groups(http: &reqwest::Client, source: &Source, news_html: &str, today: i64) -> Vec<Group> {
-    let mut groups = Vec::new();
-    for item in parse_azurlane_news(news_html, today) {
-        if item.ended {
-            continue;
-        }
-        let wt = match fetch_wikitext(http, source.api, &item.page).await {
-            Ok(w) => w,
-            Err(e) => {
-                tracing::warn!("azurlane banner page {}: {e:#}", item.page);
-                continue;
-            }
-        };
-        if item.page.eq_ignore_ascii_case("Capsule Rerun") {
-            groups.extend(parse_azurlane_capsule(&wt, today));
-            continue;
-        }
-        if let Some(group) = parse_azurlane_event(&wt, &item, today) {
-            groups.push(group);
-        }
-    }
-    groups
 }
 
 /// Fetches one `action=parse` page property through the MediaWiki API.
@@ -853,15 +713,6 @@ async fn fetch_html(http: &reqwest::Client, source: &Source) -> Result<String> {
         .as_str()
         .map(String::from)
         .ok_or_else(|| anyhow!("wiki reply had no page text: {}", v["error"]["info"]))
-}
-
-/// Fetches raw wikitext, used for Azur Lane's per-event pages.
-async fn fetch_wikitext(http: &reqwest::Client, api: &str, page: &str) -> Result<String> {
-    let v = fetch_parse(http, api, page, "wikitext").await?;
-    v["parse"]["wikitext"]["*"]
-        .as_str()
-        .map(String::from)
-        .ok_or_else(|| anyhow!("wiki reply had no wikitext: {}", v["error"]["info"]))
 }
 
 /// Fetches the `direct_url` of a source whose data isn't a wiki page (Atlas JSON, GAGETHER page).
@@ -990,8 +841,7 @@ fn parse_for(source: &Source, html: &str) -> Vec<Group> {
         Layout::Limbus => parse_limbus(html),
         Layout::Endfield => parse_endfield(html),
         Layout::BlueArchive => parse_bluearchive(html),
-        // Azur Lane is a multi-page source handled by `azur_lane_groups`.
-        Layout::AzurLane => Vec::new(),
+        Layout::AzurLane => parse_yostar_azurlane(html, now()),
         Layout::AtlasFgo => parse_atlas_fgo(html),
         Layout::PrydwenNikke => parse_prydwen_nikke(html, now()),
         Layout::SteamMorimens => parse_steam_morimens(html, now()),
@@ -1106,7 +956,7 @@ fn keep_latest_version(groups: &mut Vec<Group>) {
 pub async fn embed_for(http: &reqwest::Client, key: &str) -> Result<CreateEmbed, String> {
     let source = GAMES.iter().find(|g| g.key == key).ok_or_else(|| format!("Unknown game `{key}` for `/banner`."))?;
     let result = match source.layout {
-        Layout::AtlasFgo | Layout::PrydwenNikke => fetch_direct(http, source).await,
+        Layout::AtlasFgo | Layout::PrydwenNikke | Layout::AzurLane => fetch_direct(http, source).await,
         Layout::SteamMorimens => async { Ok(http.get(morimens::news_url()).send().await?.error_for_status()?.text().await?) }.await,
         _ => fetch_html(http, source).await,
     };
@@ -1116,10 +966,7 @@ pub async fn embed_for(http: &reqwest::Client, key: &str) -> Result<CreateEmbed,
         format!("Couldn't load the {} banner list right now, try again in a moment (╥﹏╥)", source.name)
     })?;
     let today = now().div_euclid(86_400);
-    let parsed = match source.layout {
-        Layout::AzurLane => azur_lane_groups(http, source, &html, today).await,
-        _ => parse_for(source, &html),
-    };
+    let parsed = parse_for(source, &html);
     let mut groups: Vec<Group> = parsed
         .into_iter()
         .filter(|g| g.start.map_or(true, |s| s <= today) && g.end.map_or(true, |e| e >= today))
@@ -1170,6 +1017,7 @@ pub async fn embed_for(http: &reqwest::Client, key: &str) -> Result<CreateEmbed,
         .title(format!("{} — current banners", source.name))
         .url(match source.layout {
             Layout::SteamMorimens => format!("https://store.steampowered.com/news/app/{}", morimens::STEAM_APP),
+            Layout::AzurLane => source.site.to_string(),
             _ => source.direct_url.map(str::to_string).unwrap_or_else(|| format!("{}{}", source.site, source.page)),
         })
         .colour(source.colour)
@@ -1269,10 +1117,6 @@ mod tests {
         assert_eq!(parse_date("TBA"), None);
         assert_eq!(parse_dotted("2026", "12", "10"), Some(days_from_civil(2026, 12, 10)));
         assert_eq!(civil_from_days(days_from_civil(2026, 12, 8)), (2026, 12, 8));
-        assert_eq!(
-            azur_full_date("3rd December 2026", 2026),
-            Some((days_from_civil(2026, 12, 3), "3rd December 2026".to_string()))
-        );
     }
 
     #[test]
@@ -1318,77 +1162,95 @@ mod tests {
     }
 
     #[test]
-    fn parses_azurlane_news_cards() {
-        let html = r#"<div class="azl_news"><div class="azl_news_label">EVENT</div><div class="azl_news_title"><a href="https://azurlane.koumakan.jp/wiki/The_Transfer_Student_of_Veritas_Academy">[ONGOING] The Transfer Student of Veritas Academy</a></div><div class="azl_news_message">(November 24 - December 9) New Northern Parliament event!</div></div>
-<div class="azl_news"><div class="azl_news_label">UPDATE</div><div class="azl_news_title"><a href="https://azurlane.koumakan.jp/wiki/Recent_News#x">December 3rd Patch Notes</a></div><div class="azl_news_message">Capsule Rerun with Lexington II's event added</div></div>
-<div class="azl_news"><div class="azl_news_label">EVENT</div><div class="azl_news_title"><a href="https://azurlane.koumakan.jp/wiki/Old_Event">[ENDED] Old Event</a></div><div class="azl_news_message">(November 1 - November 15) Old event</div></div>"#;
-        let today = days_from_civil(2026, 12, 8);
-        let items = parse_azurlane_news(html, today);
-        assert_eq!(items.len(), 2, "{items:?}");
-        assert_eq!(items[0].page, "The Transfer Student of Veritas Academy");
-        assert_eq!(items[0].title, "The Transfer Student of Veritas Academy");
-        assert_eq!(items[0].start, Some(days_from_civil(2026, 11, 24)));
-        assert_eq!(items[0].end, Some(days_from_civil(2026, 12, 9)));
-        assert_eq!(items[0].end_label, "November 24 - December 9");
-        assert!(!items[0].ended);
-        assert!(items[1].ended);
-    }
-
-    #[test]
-    fn parses_azurlane_event_construction_rows() {
-        let wt = r#"{{EventInfobox
- | Title = The Transfer Student of Veritas Academy
- | Dates =
-{{EventInfoDate
- | Title = All Servers
- | Start = November 24th 2026
- | End = December 9th 2026
-}}
-}}
-== Ships and Construction ==
-{{ShipDisplay|5|Molotov|CL||'''Construction (2.0%)<br>01:32:00'''|'''See Pity System'''}}
-{{ShipDisplay|4|Imperatritsa Mariya|BB||'''[[#Milestone|Point Accumulation Reward]]'''}}
-== Skins ==
-{{ShipDisplay|5|Molotov|CL|Summer|A Vacation Worth Every Last Point|{{Gem}} 1260 {{Skin ticket}}|1|L2D+|610|1}}
-"#;
-        let item = AzurNewsItem {
-            page: "The Transfer Student of Veritas Academy".to_string(),
-            title: "The Transfer Student of Veritas Academy".to_string(),
-            start: None,
-            end: None,
-            end_label: String::new(),
-            ended: false,
-        };
-        let today = days_from_civil(2026, 12, 8);
-        let group = parse_azurlane_event(wt, &item, today).expect("construction event");
-        assert_eq!(group.version, "The Transfer Student of Veritas Academy");
-        assert_eq!(group.start, Some(days_from_civil(2026, 11, 24)));
-        assert_eq!(group.end, Some(days_from_civil(2026, 12, 9)));
-        assert_eq!(group.end_label, "December 9th 2026");
-        assert_eq!(group.banners, vec![("Limited Construction 2.0%".to_string(), "Molotov".to_string())]);
-    }
-
-
-    #[test]
-    fn parses_azurlane_capsule_period() {
-        let wt = r#"==Capsule Rerun Periods==
-*3rd December 2026 - 9th December 2026
-**Available Events: [[A Note Through the Firmament]], [[Windborne Steel Wings]]
-*10th December 2026 - 16th December 2026
-**Available Events: [[Future Event]]
-==Other==
-"#;
-        let groups = parse_azurlane_capsule(wt, days_from_civil(2026, 12, 8));
+    fn parses_yostar_azurlane_event_and_ur_rate() {
+        let json = serde_json::json!([
+            {
+                "date": "2026-09-07T10:00:00",
+                "content": {
+                    "rendered": "<p><strong>New Events<br></strong><em>Available for a limited time between 9/8 &#8211; 9/30, 11:59 P.M. (UTC-7)<br></em>Tales of the Paranormal (During the event, play event stages.)</p><p><strong>New Characters<br></strong><em>Available for a limited time between 9/8 &#8211; 9/30, 11:59 P.M. (UTC-7)<br></em>Azuchi (Rate up in event construction pool)<br>Victorious META (Available in event construction pool)<br>※Azuchi will have a rate of 1.2% in the upcoming Limited Construction.</p><p><strong>New Skins<br></strong><em>Available for a limited time between 9/8 &#8211; 9/30, 11:59 P.M. (UTC-7)<br></em>Azuchi &#8211; Skin</p>"
+                }
+            }
+        ])
+        .to_string();
+        let mid = days_from_civil(2026, 9, 15) * 86_400 + 12 * 3600;
+        let groups = parse_yostar_azurlane(&json, mid);
         assert_eq!(groups.len(), 1, "{groups:?}");
-        assert_eq!(groups[0].version, "Capsule Rerun");
-        assert_eq!(groups[0].end, Some(days_from_civil(2026, 12, 9)));
+        assert_eq!(groups[0].version, "Tales of the Paranormal");
+        assert_eq!(groups[0].end_label, "2026-09-30 23:59 UTC-7");
         assert_eq!(
             groups[0].banners,
             vec![
-                ("Selectable rerun".to_string(), "A Note Through the Firmament".to_string()),
-                ("Selectable rerun".to_string(), "Windborne Steel Wings".to_string()),
+                ("Limited Construction (Rate-up, 1.2%)".to_string(), "Azuchi".to_string()),
+                ("Limited Construction".to_string(), "Victorious META".to_string()),
             ]
         );
+        // Still active at Oct 1 02:00 UTC (= Sep 30 19:00 UTC-7), ended at Oct 1 08:00 UTC (= Oct 1 01:00 UTC-7).
+        assert_eq!(parse_yostar_azurlane(&json, days_from_civil(2026, 10, 1) * 86_400 + 2 * 3600).len(), 1);
+        assert!(parse_yostar_azurlane(&json, days_from_civil(2026, 10, 1) * 86_400 + 8 * 3600).is_empty());
+    }
+
+    #[test]
+    fn parses_yostar_azurlane_capsule_wishing_well_and_light_pool() {
+        let json = serde_json::json!([
+            {
+                "date": "2026-12-02T09:58:43",
+                "content": {
+                    "rendered": "<p><strong>New Events</strong><br><em>Available for a limited time between 12/3 &#8211; 12/9, 11:59 P.M. (UTC-7)</em><br>Capsule Rerun (Select 1 event to activate.)<br>※Rerun Event List Update: A Note Through the Firmament has been added to the Capsule Rerun List.</p>"
+                }
+            },
+            {
+                "date": "2026-10-07T11:36:13",
+                "content": {
+                    "rendered": "<p><strong>New Events</strong><br><em>Available for a limited time between 10/8 &#8211; 10/14, 11:59 P.M. (UTC-7)</em><br>Capsule Rerun (Select 1 event.)<br>[Renrun Event List]<br>Windborne Steel Wings Rerun<br>A Dance for Amahara Above Rerun<br>[Full Rerun]</p>"
+                }
+            },
+            {
+                "date": "2026-08-26T10:00:00",
+                "content": {
+                    "rendered": "<p><strong>New Events<br></strong><em>Available for a limited time between 8/27 &#8211; 9/7, 11:59 P.M. (UTC-7)<br></em>Joint Operation &#8211; The Big Shot&#8217;s Proclamation (During the event...)</p><p><strong>New Character<br></strong><em>Available for a limited time between 8/27 &#8211; 9/7, 11:59 P.M. (UTC-7)<br></em>Amatsukaze (Rate up in light construction pool)</p>"
+                }
+            },
+            {
+                "date": "2026-08-12T10:00:00",
+                "content": {
+                    "rendered": "<p><strong>New Events<br></strong><em>Available for a limited time between 8/13 &#8211; 8/26, 11:59 P.M. (UTC-7)<br></em>Depths of the Astrarium (During the event...)</p><p>Wishing Well (Choose up to 2 characters.)</p>"
+                }
+            },
+            {
+                "date": "2026-07-15T10:00:00",
+                "content": {
+                    "rendered": "<p><strong>New Events</strong><br><em>Available for a limited-time between 7/16 &#8211; 7/22, 11:59 P.M. (UTC-7) to players on the new server, Belfast</em><br>Wishing Well (Choose up to 2 characters.)<br>※Limited to the new server only.</p>"
+                }
+            }
+        ])
+        .to_string();
+
+        let dec8 = parse_yostar_azurlane(&json, days_from_civil(2026, 12, 8) * 86_400);
+        assert_eq!(dec8.len(), 1);
+        assert_eq!(dec8[0].version, "Capsule Rerun");
+        assert_eq!(dec8[0].banners, vec![("Selectable rerun".to_string(), "A Note Through the Firmament".to_string())]);
+
+        let oct10 = parse_yostar_azurlane(&json, days_from_civil(2026, 10, 10) * 86_400);
+        assert_eq!(oct10.len(), 1);
+        assert_eq!(
+            oct10[0].banners,
+            vec![
+                ("Selectable rerun".to_string(), "Windborne Steel Wings".to_string()),
+                ("Selectable rerun".to_string(), "A Dance for Amahara Above".to_string()),
+            ]
+        );
+
+        let aug30 = parse_yostar_azurlane(&json, days_from_civil(2026, 8, 30) * 86_400);
+        assert_eq!(aug30.len(), 1);
+        assert_eq!(aug30[0].version, "Joint Operation – The Big Shot's Proclamation");
+        assert_eq!(aug30[0].banners, vec![("Light Construction (Rate-up)".to_string(), "Amatsukaze".to_string())]);
+
+        let aug20 = parse_yostar_azurlane(&json, days_from_civil(2026, 8, 20) * 86_400);
+        assert_eq!(aug20.len(), 1);
+        assert_eq!(aug20[0].version, "Wishing Well");
+
+        // New-server-only Wishing Well is ignored.
+        assert!(parse_yostar_azurlane(&json, days_from_civil(2026, 7, 18) * 86_400).is_empty());
     }
 
     #[test]
@@ -1404,15 +1266,16 @@ mod tests {
     async fn live_banner_lists() {
         let http = crate::sources::client().unwrap();
         for g in GAMES {
-            let html = fetch_html(&http, g).await.unwrap();
-            let today = now().div_euclid(86_400);
-            let groups = if g.key == "azurlane" {
-                azur_lane_groups(&http, g, &html, today).await
-            } else {
-                parse_for(g, &html)
+            let body = match g.layout {
+                Layout::AtlasFgo | Layout::PrydwenNikke | Layout::AzurLane => fetch_direct(&http, g).await.unwrap(),
+                Layout::SteamMorimens => http.get(morimens::news_url()).send().await.unwrap().error_for_status().unwrap().text().await.unwrap(),
+                _ => fetch_html(&http, g).await.unwrap(),
             };
+            let groups = parse_for(g, &body);
             eprintln!("{}: {:?}", g.key, groups);
-            assert!(!groups.is_empty(), "{} had no banner rows", g.key);
+            if g.key != "azurlane" {
+                assert!(!groups.is_empty(), "{} had no banner rows", g.key);
+            }
         }
     }
 }

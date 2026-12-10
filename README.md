@@ -325,9 +325,11 @@ Linux builds need glibc 2.34+ (Debian 12 / Pi OS Bookworm / Ubuntu 22.04 or newe
 ```bash
 rustup target add aarch64-unknown-linux-gnu        # or armv7-unknown-linux-gnueabihf
 sudo apt install gcc-aarch64-linux-gnu             # or gcc-arm-linux-gnueabihf
-CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc cargo build --release --target aarch64-unknown-linux-gnu
+CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc cargo build --release --features vendored-openssl --target aarch64-unknown-linux-gnu
 ```
 (linkers are already configured in `.cargo/config.toml`)
+
+On Linux the bot needs OpenSSL. A native build uses the system copy, so install its headers first (`sudo apt install pkg-config libssl-dev`). `--features vendored-openssl` compiles it into the binary instead (needs `perl` and `make`), which is what cross-builds and the pre-built binaries do. A vendored binary only gets OpenSSL fixes when it is rebuilt.
 
 **Docker**
 ```bash

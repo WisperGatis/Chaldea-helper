@@ -3,6 +3,22 @@
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::{collections::{BTreeMap, BTreeSet}, path::{Path, PathBuf}};
+use tokio::sync::Mutex;
+
+/// Held while taking a snapshot and writing it. Saves share one temp file name per target, so two
+/// at once would collide, and an older snapshot could replace a newer one.
+pub static SAVE_LOCK: Mutex<()> = Mutex::const_new(());
+
+/// Renames a file that couldn't be parsed, so the next save doesn't destroy what was in it.
+pub async fn set_aside(path: &Path) {
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let mut name = path.as_os_str().to_owned();
+    name.push(format!(".corrupt-{secs}"));
+    match tokio::fs::rename(path, &name).await {
+        Ok(()) => tracing::warn!("kept the unreadable file as {}", Path::new(&name).display()),
+        Err(e) => tracing::warn!("could not set aside {}: {e}", path.display()),
+    }
+}
 
 /// Games a server can follow: (key used in commands and saved JSON, label used in alerts).
 /// Labels must match the `game` / `name` values sent by sources.rs, config.rs and events.rs.
@@ -45,10 +61,14 @@ impl Store {
     /// Reads the saved settings. A missing or unreadable file means no server has configured anything yet.
     pub async fn load(path: PathBuf) -> Self {
         let servers = match tokio::fs::read(&path).await {
-            Ok(b) => serde_json::from_slice(&b).unwrap_or_else(|e| {
-                tracing::warn!("could not parse {}: {e}; starting with no server settings", path.display());
-                BTreeMap::new()
-            }),
+            Ok(b) => match serde_json::from_slice(&b) {
+                Ok(v) => v,
+                Err(e) => {
+                    tracing::warn!("could not parse {}: {e}; starting with no server settings", path.display());
+                    set_aside(&path).await;
+                    BTreeMap::new()
+                }
+            },
             Err(_) => BTreeMap::new(),
         };
         Self { path, servers }

@@ -21,6 +21,7 @@ const UA: &str = "chaldea-helper/0.1 (+update-notifier)";
 /// Builds the shared HTTP client. A 30s timeout stops a hung site from stalling the poller.
 pub fn client() -> Result<Client> {
     Ok(Client::builder()
+        .use_rustls_tls()
         .user_agent(UA)
         .timeout(std::time::Duration::from_secs(30))
         .build()?)

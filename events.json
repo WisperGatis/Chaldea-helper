@@ -1,22 +1,11 @@
 {
   "games": {
     "arknights": {
-      "fetched_at": 1796838163,
+      "fetched_at": 1796934129,
       "pending": false,
-      "events": [
-        {
-          "id": "act24sre",
-          "name": "A Flurry to the Flame - Rerun",
-          "start": 1796050800,
-          "end": 1796900399
-        }
-      ],
-      "announced": [
-        "act24sre"
-      ],
-      "warned_end": [
-        "act24sre"
-      ]
+      "events": [],
+      "announced": [],
+      "warned_end": []
     },
     "fgo": {
       "fetched_at": 1796898595,

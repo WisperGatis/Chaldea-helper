@@ -19,6 +19,8 @@
           fileset = lib.fileset.unions [ ./Cargo.toml ./Cargo.lock ./src ];
         };
         cargoLock.lockFile = ./Cargo.lock;
+        nativeBuildInputs = [ pkgs.pkg-config ];
+        buildInputs = [ pkgs.openssl ];
         meta = {
           inherit (cargoToml.package) description;
           mainProgram = cargoToml.package.name;

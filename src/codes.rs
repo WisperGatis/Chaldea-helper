@@ -58,7 +58,14 @@ impl CodeStore {
     /// Reads `codes.json`. A missing or unreadable file starts fresh (the next check baselines).
     pub async fn load(path: PathBuf) -> Self {
         let data = match tokio::fs::read(&path).await {
-            Ok(b) => serde_json::from_slice(&b).unwrap_or_default(),
+            Ok(b) => match serde_json::from_slice(&b) {
+                Ok(v) => v,
+                Err(e) => {
+                    tracing::warn!("could not parse {}: {e}; starting fresh", path.display());
+                    guilds::set_aside(&path).await;
+                    OnDisk::default()
+                }
+            },
             Err(_) => OnDisk::default(),
         };
         Self { path, data }
@@ -76,6 +83,7 @@ impl CodeStore {
 }
 
 async fn save(store: &RwLock<CodeStore>) -> Result<()> {
+    let _saving = guilds::SAVE_LOCK.lock().await;
     let (path, bytes) = store.read().unwrap().snapshot()?;
     guilds::write_file(&path, &bytes).await
 }
