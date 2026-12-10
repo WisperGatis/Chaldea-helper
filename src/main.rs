@@ -20,6 +20,7 @@ mod hi3;
 mod codes;
 mod hsr;
 mod limbus;
+mod morimens;
 mod nikke;
 mod notify;
 mod patchnotes;
@@ -118,6 +119,8 @@ async fn main() -> Result<()> {
         tokio::spawn(refresh_e7(http.clone(), e7.clone()));
         let gbf = Arc::new(RwLock::new(gbf::GbfIndex::default()));
         tokio::spawn(refresh_gbf(http.clone(), cfg.gbf_api.clone(), gbf.clone()));
+        let morimens = Arc::new(RwLock::new(morimens::Index::default()));
+        tokio::spawn(refresh_morimens(http.clone(), morimens.clone()));
         // Hand every index and per-game API base URL to the command handler. The handler
         // holds these for its whole lifetime, so it can answer /commands without refetching.
         // Per-user userspace (`/space`, `/box`, `/comp`), saved as userspace.json next to state.json.
@@ -148,6 +151,7 @@ async fn main() -> Result<()> {
             nte,
             nte_api: cfg.nte_api.clone(),
             limbus,
+            morimens,
             limbus_api: cfg.limbus_api.clone(),
             r1999,
             ptn,
@@ -601,6 +605,15 @@ async fn poll_inner(cfg: &Config, http: &reqwest::Client, dest: &notify::Dest) -
             }
         }
 
+        if cfg.morimens_check {
+            let result = sources::morimens_store(http, &cfg.morimens_bundle_id, &cfg.morimens_country).await;
+            health::record("Morimens App Store", &result);
+            match result {
+                Ok(o) => seen.push(o),
+                Err(e) => warn!("morimens check failed: {e:#}"),
+            }
+        }
+
         // A new Atlas JP version means the game was patched, so event data may have changed.
         let atlas_moved = seen.iter().any(|o| {
             o.source == sources::ATLAS_JP_SOURCE && state.0.get(o.source).map(String::as_str) != Some(o.version.as_str())
@@ -676,6 +689,26 @@ async fn shutdown() {
 
 // Keep the last good roster during transient wiki failures.
 // (A failed fetch leaves `out` alone, so the old roster stays in use until a fetch succeeds.)
+/// Morimens Awakeners and Wheels of Destiny, from its Fandom wiki. Refreshed every 12h.
+async fn refresh_morimens(http: reqwest::Client, out: Arc<RwLock<morimens::Index>>) {
+    loop {
+        let result = morimens::fetch_index(&http).await;
+        health::record("Morimens index", &result);
+        let wait = match result {
+            Ok(idx) => {
+                info!("loaded {} morimens awakeners and {} wheels", idx.chars.len(), idx.wheels.len());
+                *out.write().unwrap() = idx;
+                Duration::from_secs(12 * 3600)
+            }
+            Err(e) => {
+                warn!("morimens index load failed: {e:#}");
+                Duration::from_secs(600)
+            }
+        };
+        tokio::time::sleep(wait).await;
+    }
+}
+
 async fn refresh_ptn(http: reqwest::Client, out: Arc<RwLock<Vec<ptn::Sinner>>>) {
     loop {
         let wait = match ptn::fetch_index(&http).await {

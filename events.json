@@ -1,7 +1,7 @@
 {
   "games": {
     "arknights": {
-      "fetched_at": 1796739328,
+      "fetched_at": 1796838163,
       "pending": false,
       "events": [
         {
@@ -14,10 +14,12 @@
       "announced": [
         "act24sre"
       ],
-      "warned_end": []
+      "warned_end": [
+        "act24sre"
+      ]
     },
     "fgo": {
-      "fetched_at": 1796739328,
+      "fetched_at": 1796838163,
       "pending": false,
       "events": [
         {
@@ -36,6 +38,78 @@
       "announced": [
         "80630",
         "80652"
+      ],
+      "warned_end": []
+    },
+    "morimens": {
+      "fetched_at": 1796850961,
+      "pending": false,
+      "events": [
+        {
+          "id": "Anniversary Event: Beyond the Starry Nights@1796000400-1799024400",
+          "name": "Anniversary Event: Beyond the Starry Nights",
+          "start": 1796000400,
+          "end": 1799024400
+        },
+        {
+          "id": "Anniversary Event: The Sleepless Oath@1796000400-1805072400",
+          "name": "Anniversary Event: The Sleepless Oath",
+          "start": 1796000400,
+          "end": 1805072400
+        },
+        {
+          "id": "Character Event: Tulu: Godking@1796000400-1799024400",
+          "name": "Character Event: Tulu: Godking",
+          "start": 1796000400,
+          "end": 1799024400
+        },
+        {
+          "id": "Awakening Event: Stars in Full Bloom@1796000400-1799024400",
+          "name": "Awakening Event: Stars in Full Bloom",
+          "start": 1796000400,
+          "end": 1799024400
+        },
+        {
+          "id": "Awakening Event: When the Galaxy Shines@1796000400-1799024400",
+          "name": "Awakening Event: When the Galaxy Shines",
+          "start": 1796000400,
+          "end": 1799024400
+        },
+        {
+          "id": "Limited-Time Event: Ex Stellis@1796000400-1799024400",
+          "name": "Limited-Time Event: Ex Stellis",
+          "start": 1796000400,
+          "end": 1799024400
+        },
+        {
+          "id": "Wheel of Destiny Archives: Treasures of Seasons Past@1796000400-1799024400",
+          "name": "Wheel of Destiny Archives: Treasures of Seasons Past",
+          "start": 1796000400,
+          "end": 1799024400
+        },
+        {
+          "id": "Academy Events: Term 41@1796000400-1799024400",
+          "name": "Academy Events: Term 41",
+          "start": 1796000400,
+          "end": 1799024400
+        },
+        {
+          "id": "Anniversary Event: End of the Astral Sea@1796605200-1799024400",
+          "name": "Anniversary Event: End of the Astral Sea",
+          "start": 1796605200,
+          "end": 1799024400
+        }
+      ],
+      "announced": [
+        "Anniversary Event: Beyond the Starry Nights@1796000400-1799024400",
+        "Anniversary Event: The Sleepless Oath@1796000400-1805072400",
+        "Character Event: Tulu: Godking@1796000400-1799024400",
+        "Awakening Event: Stars in Full Bloom@1796000400-1799024400",
+        "Awakening Event: When the Galaxy Shines@1796000400-1799024400",
+        "Limited-Time Event: Ex Stellis@1796000400-1799024400",
+        "Wheel of Destiny Archives: Treasures of Seasons Past@1796000400-1799024400",
+        "Academy Events: Term 41@1796000400-1799024400",
+        "Anniversary Event: End of the Astral Sea@1796605200-1799024400"
       ],
       "warned_end": []
     }

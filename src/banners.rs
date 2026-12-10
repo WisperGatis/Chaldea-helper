@@ -5,8 +5,9 @@
 //! - `Layout::Fandom`: a "Current" section with one header per game version
 //!   ("Version 7.2: November 24, 2026 — December 15, 2026") and one row per banner (Genshin, HSR, WuWa).
 //! - `Layout::Limbus`: "Upcoming Banners" tables, one row per banner with a KST date range (Limbus Company).
-//! Games whose wiki has no dated current-banner list are not offered here.
-use crate::{events::now, patchnotes::truncate};
+//! - FGO uses Atlas Academy's JSON, NIKKE uses Prydwen's banner page, and Morimens uses its Steam announcements.
+//! Games with no dated current-banner source are not offered here.
+use crate::{events::now, morimens, patchnotes::truncate};
 use anyhow::{anyhow, Result};
 use regex::Regex;
 use serenity::builder::{CreateEmbed, CreateEmbedFooter};
@@ -18,6 +19,9 @@ enum Layout {
     Endfield,
     BlueArchive,
     AzurLane,
+    AtlasFgo,
+    PrydwenNikke,
+    SteamMorimens,
 }
 
 /// One game with a dated banner list.
@@ -34,16 +38,20 @@ struct Source {
     /// Wiki page holding the banner list.
     page: &'static str,
     layout: Layout,
+    direct_url: Option<&'static str>,
 }
 
 const GAMES: &[Source] = &[
-    Source { key: "genshin", name: "Genshin Impact", colour: 0x5BC0EB, api: "https://genshin-impact.fandom.com/api.php", site: "https://genshin-impact.fandom.com/wiki/", wiki: "Genshin Impact Wiki (Fandom)", page: "Wish/List", layout: Layout::Fandom },
-    Source { key: "hsr", name: "Honkai: Star Rail", colour: 0x8E7CC3, api: "https://honkai-star-rail.fandom.com/api.php", site: "https://honkai-star-rail.fandom.com/wiki/", wiki: "Honkai: Star Rail Wiki (Fandom)", page: "Warp/List", layout: Layout::Fandom },
-    Source { key: "wuwa", name: "Wuthering Waves", colour: 0x4DD0E1, api: "https://wutheringwaves.fandom.com/api.php", site: "https://wutheringwaves.fandom.com/wiki/", wiki: "Wuthering Waves Wiki (Fandom)", page: "Convene/List", layout: Layout::Fandom },
-    Source { key: "limbus", name: "Limbus Company", colour: 0xC0392B, api: "https://limbuscompany.wiki.gg/api.php", site: "https://limbuscompany.wiki.gg/wiki/", wiki: "Limbus Company Wiki (wiki.gg)", page: "Extraction/Banner_History", layout: Layout::Limbus },
-    Source { key: "endfield", name: "Arknights: Endfield", colour: 0xFFD400, api: "https://endfield.wiki.gg/api.php", site: "https://endfield.wiki.gg/wiki/", wiki: "Arknights: Endfield Wiki (wiki.gg)", page: "Headhunting/Banners", layout: Layout::Endfield },
-    Source { key: "bluearchive", name: "Blue Archive", colour: 0x128AFA, api: "https://bluearchive.wiki/w/api.php", site: "https://bluearchive.wiki/wiki/", wiki: "Blue Archive Wiki (Global banner list)", page: "Banner_List_(Global)", layout: Layout::BlueArchive },
-    Source { key: "azurlane", name: "Azur Lane", colour: 0x29B6F6, api: "https://azurlane.koumakan.jp/w/api.php", site: "https://azurlane.koumakan.jp/wiki/", wiki: "Azur Lane Wiki", page: "Azur_Lane_Wiki", layout: Layout::AzurLane },
+    Source { key: "genshin", name: "Genshin Impact", colour: 0x5BC0EB, api: "https://genshin-impact.fandom.com/api.php", site: "https://genshin-impact.fandom.com/wiki/", wiki: "Genshin Impact Wiki (Fandom)", page: "Wish/List", layout: Layout::Fandom, direct_url: None },
+    Source { key: "hsr", name: "Honkai: Star Rail", colour: 0x8E7CC3, api: "https://honkai-star-rail.fandom.com/api.php", site: "https://honkai-star-rail.fandom.com/wiki/", wiki: "Honkai: Star Rail Wiki (Fandom)", page: "Warp/List", layout: Layout::Fandom, direct_url: None },
+    Source { key: "wuwa", name: "Wuthering Waves", colour: 0x4DD0E1, api: "https://wutheringwaves.fandom.com/api.php", site: "https://wutheringwaves.fandom.com/wiki/", wiki: "Wuthering Waves Wiki (Fandom)", page: "Convene/List", layout: Layout::Fandom, direct_url: None },
+    Source { key: "limbus", name: "Limbus Company", colour: 0xC0392B, api: "https://limbuscompany.wiki.gg/api.php", site: "https://limbuscompany.wiki.gg/wiki/", wiki: "Limbus Company Wiki (wiki.gg)", page: "Extraction/Banner_History", layout: Layout::Limbus, direct_url: None },
+    Source { key: "endfield", name: "Arknights: Endfield", colour: 0xFFD400, api: "https://endfield.wiki.gg/api.php", site: "https://endfield.wiki.gg/wiki/", wiki: "Arknights: Endfield Wiki (wiki.gg)", page: "Headhunting/Banners", layout: Layout::Endfield, direct_url: None },
+    Source { key: "bluearchive", name: "Blue Archive", colour: 0x128AFA, api: "https://bluearchive.wiki/w/api.php", site: "https://bluearchive.wiki/wiki/", wiki: "Blue Archive Wiki (Global banner list)", page: "Banner_List_(Global)", layout: Layout::BlueArchive, direct_url: None },
+    Source { key: "azurlane", name: "Azur Lane", colour: 0x29B6F6, api: "https://azurlane.koumakan.jp/w/api.php", site: "https://azurlane.koumakan.jp/wiki/", wiki: "Azur Lane Wiki", page: "Azur_Lane_Wiki", layout: Layout::AzurLane, direct_url: None },
+    Source { key: "fgo", name: "FGO JP", colour: 0x3E8BFF, api: "", site: "https://atlasacademy.io/db/JP/gacha/", wiki: "Atlas Academy (JP)", page: "", layout: Layout::AtlasFgo, direct_url: Some("https://api.atlasacademy.io/export/JP/nice_gacha.json") },
+    Source { key: "nikke", name: "NIKKE", colour: 0xE91E63, api: "", site: "", wiki: "Prydwen (Global schedule)", page: "", layout: Layout::PrydwenNikke, direct_url: Some("https://www.prydwen.gg/nikke/banners") },
+    Source { key: "morimens", name: "Morimens", colour: 0x6B4E9B, api: "", site: "", wiki: "official Steam announcements", page: "", layout: Layout::SteamMorimens, direct_url: None },
 ];
 
 /// (key, display name) for building the command's choices.
@@ -67,7 +75,7 @@ pub struct Group {
 }
 
 /// Days since 1970-01-01 for a civil date (proleptic Gregorian; Howard Hinnant's algorithm).
-fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+pub(crate) fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
     let era = if y >= 0 { y } else { y - 399 } / 400;
     let yoe = y - era * 400;
@@ -309,7 +317,7 @@ fn azur_month_number(name: &str) -> Option<i64> {
 }
 
 /// Inverse of `days_from_civil`, used to infer the year for news ranges that omit it.
-fn civil_from_days(z: i64) -> (i64, i64, i64) {
+pub(crate) fn civil_from_days(z: i64) -> (i64, i64, i64) {
     let z = z + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
     let doe = z - era * 146_097;
@@ -412,7 +420,7 @@ fn wiki_page_from_href(href: &str) -> String {
 }
 
 /// Splits a template call on top-level pipes only, so `[[a|b]]` and `{{x|y}}` stay intact.
-fn split_top_level(s: &str, sep: u8) -> Vec<String> {
+pub(crate) fn split_top_level(s: &str, sep: u8) -> Vec<String> {
     let bytes = s.as_bytes();
     let mut parts = Vec::new();
     let mut start = 0;
@@ -855,6 +863,126 @@ async fn fetch_wikitext(http: &reqwest::Client, api: &str, page: &str) -> Result
         .ok_or_else(|| anyhow!("wiki reply had no wikitext: {}", v["error"]["info"]))
 }
 
+/// Fetches the `direct_url` of a source whose data isn't a wiki page (Atlas JSON, GAGETHER page).
+async fn fetch_direct(http: &reqwest::Client, source: &Source) -> Result<String> {
+    let url = source.direct_url.ok_or_else(|| anyhow!("{} has no direct URL", source.name))?;
+    Ok(http.get(url).send().await?.error_for_status()?.text().await?)
+}
+
+/// Atlas Academy's JP gacha export. Times are Unix seconds (JST-based). Only limited summons that
+/// are open right now are listed, grouped by closing time. Permanent pulls (starter, story,
+/// friend points) close years out and are left out.
+fn parse_atlas_fgo(json: &str) -> Vec<Group> {
+    /// Atlas uses a 2030 close for "always open" entries.
+    const PERMANENT_CLOSE: i64 = 1_900_000_000;
+    let Ok(entries) = serde_json::from_str::<Vec<serde_json::Value>>(json) else {
+        return Vec::new();
+    };
+    let now_s = now();
+    let mut groups: Vec<(i64, Group)> = Vec::new();
+    for g in &entries {
+        let (Some(open), Some(close)) = (g["openedAt"].as_i64(), g["closedAt"].as_i64()) else {
+            continue;
+        };
+        let kind = g["type"].as_str().unwrap_or("");
+        if open > now_s || now_s >= close || close >= PERMANENT_CLOSE || kind == "friendPoint" {
+            continue;
+        }
+        let kind_label = match kind {
+            "stone" => "Summon",
+            "chargeStone" => "Charge Summon",
+            other => other,
+        };
+        // Some names contain a line break, which would split the bullet.
+        let name = g["name"].as_str().unwrap_or("?").replace('\n', "");
+        let banner = (kind_label.to_string(), name);
+        match groups.iter_mut().find(|(c, _)| *c == close) {
+            Some((_, group)) => group.banners.push(banner),
+            None => {
+                let jst = close + 9 * 3600;
+                let (y, m, d) = civil_from_days(jst.div_euclid(86_400));
+                let secs = jst.rem_euclid(86_400);
+                let end_label = format!("{y:04}-{m:02}-{d:02} {:02}:{:02} JST", secs / 3600, secs % 3600 / 60);
+                groups.push((
+                    close,
+                    Group {
+                        version: "Summons".into(),
+                        start: None,
+                        end: Some(jst.div_euclid(86_400)),
+                        end_label,
+                        banners: vec![banner],
+                    },
+                ));
+            }
+        }
+    }
+    groups.sort_by_key(|(close, _)| *close);
+    groups.into_iter().map(|(_, g)| g).collect()
+}
+
+/// Prydwen's NIKKE banner page. Each banner card carries its Global start and end as ISO timestamps
+/// in data attributes. Only banners open at `now_s` are kept, grouped by closing time.
+fn parse_prydwen_nikke(html: &str, now_s: i64) -> Vec<Group> {
+    let name_re = Regex::new(r#"class="banner-name">([^<]+)<"#).expect("static regex");
+    let time_re = Regex::new(r#"data-start-global="([^"]*)" data-end-global="([^"]*)""#).expect("static regex");
+    let iso = Regex::new(r"^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})").expect("static regex");
+    let unix = |s: &str| -> Option<(i64, String)> {
+        let c = iso.captures(s)?;
+        let day = parse_dotted(&c[1], &c[2], &c[3])?;
+        let secs = c[4].parse::<i64>().ok()? * 3600 + c[5].parse::<i64>().ok()? * 60;
+        Some((day * 86_400 + secs, format!("{}-{}-{} {}:{} UTC", &c[1], &c[2], &c[3], &c[4], &c[5])))
+    };
+    let mut groups: Vec<Group> = Vec::new();
+    for card in html.split("<article").skip(1) {
+        let (Some(name), Some(t)) = (name_re.captures(card), time_re.captures(card)) else { continue };
+        let Some((start, _)) = unix(&t[1]) else { continue };
+        let end = unix(&t[2]);
+        if start > now_s || end.as_ref().is_some_and(|(e, _)| *e <= now_s) {
+            continue;
+        }
+        let end_label = end.as_ref().map(|(_, l)| l.clone()).unwrap_or_default();
+        let banner = ("Pickup".to_string(), clean(&name[1]));
+        match groups.iter_mut().find(|g| g.end_label == end_label) {
+            Some(g) if !g.banners.contains(&banner) => g.banners.push(banner),
+            Some(_) => {}
+            None => groups.push(Group {
+                version: "Special Recruit".into(),
+                start: None,
+                end: end.map(|(e, _)| e.div_euclid(86_400)),
+                end_label,
+                banners: vec![banner],
+            }),
+        }
+    }
+    groups
+}
+
+/// Morimens Awakening banners from the dated sections of the Steam announcements.
+fn parse_steam_morimens(json: &str, now_s: i64) -> Vec<Group> {
+    let Ok(news) = morimens::parse_news(json) else { return Vec::new() };
+    morimens::sections(&news)
+        .iter()
+        .filter(|s| s.start <= now_s && now_s < s.end)
+        .filter_map(|s| {
+            let banners = morimens::banners_in(s, now_s);
+            if banners.is_empty() {
+                return None;
+            }
+            // Shown in server time (UTC+8), as the announcement writes it.
+            let local = s.end + 8 * 3600;
+            let (y, m, d) = civil_from_days(local.div_euclid(86_400));
+            let secs = local.rem_euclid(86_400);
+            Some(Group {
+                version: s.title.clone(),
+                start: None,
+                end: Some(s.end.div_euclid(86_400)),
+                end_label: format!("{y:04}-{m:02}-{d:02} {:02}:{:02} UTC+8", secs / 3600, secs % 3600 / 60),
+                banners,
+            })
+        })
+        .collect()
+}
+
 fn parse_for(source: &Source, html: &str) -> Vec<Group> {
     match source.layout {
         Layout::Fandom => parse_fandom(html),
@@ -863,13 +991,20 @@ fn parse_for(source: &Source, html: &str) -> Vec<Group> {
         Layout::BlueArchive => parse_bluearchive(html),
         // Azur Lane is a multi-page source handled by `azur_lane_groups`.
         Layout::AzurLane => Vec::new(),
+        Layout::AtlasFgo => parse_atlas_fgo(html),
+        Layout::PrydwenNikke => parse_prydwen_nikke(html, now()),
+        Layout::SteamMorimens => parse_steam_morimens(html, now()),
     }
 }
 
 /// Builds the reply for `/banner`. `Err` is a plain message for the user.
 pub async fn embed_for(http: &reqwest::Client, key: &str) -> Result<CreateEmbed, String> {
     let source = GAMES.iter().find(|g| g.key == key).ok_or_else(|| format!("Unknown game `{key}` for `/banner`."))?;
-    let result = fetch_html(http, source).await;
+    let result = match source.layout {
+        Layout::AtlasFgo | Layout::PrydwenNikke => fetch_direct(http, source).await,
+        Layout::SteamMorimens => async { Ok(http.get(morimens::news_url()).send().await?.error_for_status()?.text().await?) }.await,
+        _ => fetch_html(http, source).await,
+    };
     crate::health::record(&format!("Banner list: {}", source.name), &result);
     let html = result.map_err(|e| {
         tracing::warn!("banner {key}: {e:#}");
@@ -885,7 +1020,7 @@ pub async fn embed_for(http: &reqwest::Client, key: &str) -> Result<CreateEmbed,
         .filter(|g| g.start.map_or(true, |s| s <= today) && g.end.map_or(true, |e| e >= today))
         .collect();
     if groups.is_empty() {
-        return Err(format!("The wiki lists no current {} banners.", source.name));
+        return Err(format!("No current {} banners are listed by the {}.", source.name, source.wiki));
     }
 
     let mut lines = Vec::new();
@@ -911,7 +1046,10 @@ pub async fn embed_for(http: &reqwest::Client, key: &str) -> Result<CreateEmbed,
 
     Ok(CreateEmbed::new()
         .title(format!("{} — current banners", source.name))
-        .url(format!("{}{}", source.site, source.page))
+        .url(match source.layout {
+            Layout::SteamMorimens => format!("https://store.steampowered.com/news/app/{}", morimens::STEAM_APP),
+            _ => source.direct_url.map(str::to_string).unwrap_or_else(|| format!("{}{}", source.site, source.page)),
+        })
         .colour(source.colour)
         .description(desc)
         .footer(CreateEmbedFooter::new(format!(
@@ -923,6 +1061,58 @@ pub async fn embed_for(http: &reqwest::Client, key: &str) -> Result<CreateEmbed,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn atlas_fgo_lists_open_limited_summons_grouped_by_close() {
+        let now_s = now();
+        let json = format!(
+            r#"[
+                {{"id":1,"name":"Friend","type":"friendPoint","openedAt":1,"closedAt":{far}}},
+                {{"id":2,"name":"Old","type":"stone","openedAt":1,"closedAt":{past}}},
+                {{"id":3,"name":"Pickup A","type":"stone","openedAt":1,"closedAt":{soon}}},
+                {{"id":4,"name":"Pickup B","type":"chargeStone","openedAt":1,"closedAt":{soon}}},
+                {{"id":5,"name":"Later","type":"stone","openedAt":{future},"closedAt":{later}}}
+            ]"#,
+            far = 1_911_653_999i64,
+            past = now_s - 100,
+            soon = now_s + 3600,
+            future = now_s + 1000,
+            later = now_s + 9999,
+        );
+        let groups = parse_atlas_fgo(&json);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].banners, vec![("Summon".to_string(), "Pickup A".to_string()), ("Charge Summon".to_string(), "Pickup B".to_string())]);
+        assert_eq!(groups[0].end, Some((now_s + 3600 + 9 * 3600).div_euclid(86_400)));
+        assert!(groups[0].end_label.ends_with("JST"));
+    }
+
+    #[test]
+    fn prydwen_keeps_only_open_banners() {
+        let card = |name: &str, start: &str, end: &str| {
+            format!(r#"<article><p class="banner-name">{name}</p><div data-start-global="{start}" data-end-global="{end}"></div></article>"#)
+        };
+        let html = [
+            card("Open", "2026-12-03T09:00:00.000Z", "2026-12-23T20:00:00.000Z"),
+            card("Later", "2026-12-09T20:00:00.000Z", "2026-12-30T15:00:00.000Z"),
+            card("Over", "2026-11-01T09:00:00.000Z", "2026-11-20T09:00:00.000Z"),
+        ]
+        .concat();
+        let noon = days_from_civil(2026, 12, 9) * 86_400 + 12 * 3600;
+        let groups = parse_prydwen_nikke(&html, noon);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].banners, vec![("Pickup".to_string(), "Open".to_string())]);
+        assert_eq!(groups[0].end_label, "2026-12-23 20:00 UTC");
+    }
+
+    #[tokio::test]
+    #[ignore] // network: cargo test -- --ignored --nocapture
+    async fn live_nikke_fgo_morimens_banners() {
+        let http = crate::sources::client().unwrap();
+        for key in ["nikke", "fgo", "morimens"] {
+            let embed = embed_for(&http, key).await.unwrap();
+            println!("{}", serde_json::to_string_pretty(&embed).unwrap());
+        }
+    }
 
     #[test]
     fn civil_dates_are_right() {

@@ -24,6 +24,21 @@ pub fn title_case(s: &str) -> String {
     c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
 }
 
+/// Romanizations for servants Atlas hasn't translated yet, as (Japanese, English). These are not
+/// official names. Keep old entries: boxes and comps saved earlier may still hold the Japanese.
+const UNTRANSLATED: &[(&str, &str)] = &[
+    ("ダイダロス", "Daedalus"),
+    ("タマモアリア", "Tamamo Aria"),
+    ("卑弥呼＆壱与", "Himiko & Iyo"),
+    ("松永久秀", "Matsunaga Hisahide"),
+    ("ダイナマイト利休", "Dynamite Rikyu"),
+];
+
+/// The English name for a known untranslated one; anything else is returned unchanged.
+pub fn english_name(name: &str) -> &str {
+    UNTRANSLATED.iter().find(|(jp, _)| *jp == name).map_or(name, |(_, en)| *en)
+}
+
 /// Downloads the JP servant list (the English name fields are in it too) and builds the
 /// searchable entries. Entries with collection number 0 are placeholders, so they're skipped.
 pub async fn fetch_list(http: &Client) -> Result<Vec<ServantEntry>> {
@@ -37,7 +52,8 @@ pub async fn fetch_list(http: &Client) -> Result<Vec<ServantEntry>> {
         if no == 0 {
             continue;
         }
-        let name = s["name"].as_str().unwrap_or("?").to_string();
+        // The Japanese name stays searchable through `original`.
+        let name = english_name(s["name"].as_str().unwrap_or("?")).to_string();
         let original = s["originalName"].as_str().unwrap_or("").to_string();
         let class = title_case(s["className"].as_str().unwrap_or("?"));
         out.push(ServantEntry {
@@ -180,6 +196,12 @@ pub fn view(v: &Value, region: &str) -> ServantView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn english_name_translates_only_known_names() {
+        assert_eq!(english_name("ダイダロス"), "Daedalus");
+        assert_eq!(english_name("Mash Kyrielight"), "Mash Kyrielight");
+    }
 
     // Network test: cargo test -- --ignored --nocapture
     #[tokio::test]

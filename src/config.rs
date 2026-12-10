@@ -48,6 +48,9 @@ pub struct Config {
     pub e7_api: String,
     pub gbf_api: String,
     pub nikke_bundle_id: String,
+    pub morimens_check: bool,
+    pub morimens_bundle_id: String,
+    pub morimens_country: String,
     pub nikke_country: String,
     pub reset_games: Vec<ResetGame>,
     pub reset_warn_minutes: u64,
@@ -117,14 +120,15 @@ impl Config {
         let notice_alerts = var("NOTICE_ALERTS").map(|v| v != "false" && v != "0").unwrap_or(true);
         let fgo_check = var("FGO_CHECK").map(|v| v != "false" && v != "0").unwrap_or(true);
         let nikke_check = var("NIKKE_CHECK").map(|v| v != "false" && v != "0").unwrap_or(true);
+        let morimens_check = var("MORIMENS_CHECK").map(|v| v != "false" && v != "0").unwrap_or(true);
         // Refuse to start with nothing to watch, since the poller would do nothing useful.
-        if !fgo_check && !atlas_check && !nikke_check {
-            bail!("Nothing to watch: set FGO_CHECK=true, ATLAS_CHECK=true or NIKKE_CHECK=true");
+        if !fgo_check && !atlas_check && !nikke_check && !morimens_check {
+            bail!("Nothing to watch: set FGO_CHECK=true, ATLAS_CHECK=true, NIKKE_CHECK=true or MORIMENS_CHECK=true");
         }
         // Build the list of daily-reset games. Each one's time can be moved with its own env var.
         let mut reset_games = Vec::new();
         if var("RESET_REMINDERS").map(|v| v != "false" && v != "0").unwrap_or(true) {
-            let want = var("RESET_GAMES").unwrap_or_else(|| "fgo,nikke".into()).to_lowercase();
+            let want = var("RESET_GAMES").unwrap_or_else(|| "fgo,nikke,morimens".into()).to_lowercase();
             for g in want.split(',').map(str::trim) {
                 match g {
                     // FGO JP: 04:00 JST = 19:00 UTC
@@ -133,19 +137,22 @@ impl Config {
                     // NIKKE global: 19:00 UTC (20:00 CET / 21:00 CEST), override with NIKKE_RESET_UTC if it ever changes
                     "nikke" => reset_games.push(ResetGame { name: "NIKKE", secs: hhmm("NIKKE_RESET_UTC", "19:00")?,
                         checklist: "• Daily login & missions\n• Outpost rewards\n• Free shop items & arena attempts" }),
+                    // Morimens: 09:00 server time (UTC+8) = 01:00 UTC
+                    "morimens" => reset_games.push(ResetGame { name: "Morimens", secs: hhmm("MORIMENS_RESET_UTC", "01:00")?,
+                        checklist: "• Daily login & missions\n• Spend your stamina\n• Free shop items" }),
                     "" => {}
-                    other => bail!("unknown game '{other}' in RESET_GAMES (use fgo,nikke)"),
+                    other => bail!("unknown game '{other}' in RESET_GAMES (use fgo,nikke,morimens)"),
                 }
             }
         }
         // Games with event alerts. Each key must be one that events.rs can fetch.
         let mut event_games = Vec::new();
-        for g in var("EVENT_GAMES").unwrap_or_else(|| "fgo,arknights".into()).to_lowercase().split(',').map(str::trim) {
+        for g in var("EVENT_GAMES").unwrap_or_else(|| "fgo,arknights,morimens".into()).to_lowercase().split(',').map(str::trim) {
             if g.is_empty() {
                 continue;
             }
             if !crate::events::GAMES.iter().any(|(k, _, _)| *k == g) {
-                bail!("unknown game '{g}' in EVENT_GAMES (use fgo,arknights)");
+                bail!("unknown game '{g}' in EVENT_GAMES (use fgo,arknights,morimens)");
             }
             event_games.push(g.to_string());
         }
@@ -169,6 +176,9 @@ impl Config {
             // Where state.json lives. The Docker image points this at /data.
             state_path: var("STATE_PATH").unwrap_or_else(|| "state.json".into()).into(),
             nikke_check,
+            morimens_check,
+            morimens_bundle_id: var("MORIMENS_BUNDLE_ID").unwrap_or_else(|| "com.qookkagames.z1.hk".into()),
+            morimens_country: var("MORIMENS_STORE_COUNTRY").unwrap_or_else(|| "us".into()),
             nikke_codes: var("NIKKE_CODES").map(|v| v != "false" && v != "0").unwrap_or(true),
             nikke_api: var("NIKKE_API_URL").unwrap_or_else(|| "https://nikke-api.pages.dev".into()).trim_end_matches('/').to_string(),
             schaledb_url: var("SCHALEDB_URL").unwrap_or_else(|| "https://schaledb.com".into()).trim_end_matches('/').to_string(),

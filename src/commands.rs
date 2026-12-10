@@ -1,4 +1,4 @@
-//! Slash commands (gateway): /search (all games), /servant, /nikke, /student, /agent, /bd2, /genshin, /hi3, /hsr, /resonator, /arknights, /endfield, /azurlane, /nte, /limbus, /r1999, /pgr, /uma, /gfl2, /e7, /gbf, /weapon, /tier-list, /patch-notes, /events, /banner, /status and the userspace commands /space, /box, /comp, /comp-save and /comp-delete.
+//! Slash commands (gateway): /search (all games), /servant, /nikke, /student, /agent, /bd2, /genshin, /hi3, /hsr, /resonator, /arknights, /endfield, /azurlane, /nte, /limbus, /morimens, /r1999, /pgr, /uma, /gfl2, /e7, /gbf, /weapon, /tier-list, /patch-notes, /events, /banner, /status and the userspace commands /space, /box, /comp, /comp-save and /comp-delete.
 use crate::arknights::{ArknightsEntry, ArknightsView};
 use crate::atlas::{self, Ability, ServantEntry, ServantView};
 use crate::azurlane::{AzurLaneIndex, EquipView, ShipView};
@@ -12,6 +12,7 @@ use crate::gfl2::{self, DollView as Gfl2DollView, Gfl2Index, WeaponView as Gfl2W
 use crate::hi3::{self, Hi3Index, Hi3View};
 use crate::hsr::{self, HsrIndex, HsrView, LightConeView};
 use crate::limbus::{self, EgoView, IdentityView, LimbusIndex};
+use crate::morimens;
 use crate::nikke::{self, NikkeEntry, NikkeView};
 use crate::nte::{self, NteIndex, NteView, NteWeaponView};
 use crate::codes;
@@ -51,6 +52,7 @@ const SEARCH_KEYS: &[(&str, &str)] = &[
     ("gfl2", "GFL2 T-Doll"),
     ("e7", "Epic Seven Hero"),
     ("gbf", "GBF character"),
+    ("morimens", "Morimens Awakener"),
     ("weapon/wuwa", "WuWa weapon"),
     ("weapon/genshin", "Genshin weapon"),
     ("weapon/hi3", "HI3 weapon"),
@@ -66,6 +68,7 @@ const SEARCH_KEYS: &[(&str, &str)] = &[
     ("weapon/gfl2", "GFL2 weapon"),
     ("weapon/e7", "Epic Seven artifact"),
     ("weapon/gbf", "GBF weapon"),
+    ("weapon/morimens", "Morimens Wheel of Destiny"),
 ];
 
 /// Splits a `/search` value "key|value" when the key is one `/search` knows.
@@ -105,15 +108,102 @@ fn say(s: impl Into<String>) -> EditInteractionResponse {
     EditInteractionResponse::new().content(crate::patchnotes::truncate(&s.into(), 1900))
 }
 
+/// Up to three embeds. Each is capped so together they stay under Discord's 6000-character limit.
+fn morimens_char_embeds(v: &morimens::CharView) -> Vec<CreateEmbed> {
+    let cut = |s: &str| crate::patchnotes::truncate(s, 1800);
+    let mut head = format!("{} · {} · {}\n{}", v.rarity, v.realm, v.role, v.stats);
+    if let Some(e) = &v.exalt {
+        head.push_str(&format!("\n\n**Exalt: {}**\n{}", e.name, e.effect));
+    }
+    if v.exalt.is_none() && v.cards.is_empty() {
+        head.push_str("\n\n*The wiki has no skill details for this Awakener yet.*");
+    }
+    let cards: Vec<String> = v
+        .cards
+        .iter()
+        .map(|c| {
+            let cost = if c.cost.is_empty() { String::new() } else { format!(" (cost {})", c.cost) };
+            format!("**{}**{cost}\n{}", c.name, c.effect)
+        })
+        .collect();
+    let upgrades: Vec<String> = v.upgrades.iter().map(|(label, effect)| format!("**{label}**\n{effect}")).collect();
+    let mut first = CreateEmbed::new().title(&v.name).url(morimens::page_url(&v.name)).colour(0x6B4E9B).description(cut(&head));
+    if let Some(url) = &v.portrait {
+        first = first.thumbnail(url);
+    }
+    let mut embeds = vec![first];
+    for (title, blocks) in [("Command Cards", cards), ("Enlightens & Talents", upgrades)] {
+        if !blocks.is_empty() {
+            embeds.push(CreateEmbed::new().title(title).colour(0x6B4E9B).description(cut(&blocks.join("\n\n"))));
+        }
+    }
+    if let Some(last) = embeds.pop() {
+        embeds.push(last.footer(CreateEmbedFooter::new("Source: Morimens Wiki (Fandom) · ranges are skill Lv.1–max")));
+    }
+    embeds
+}
+
+fn morimens_wheel_embed(v: &morimens::WheelView) -> CreateEmbed {
+    let mut desc = format!("{} · {} · {}", v.rarity, v.realm, v.attribute);
+    if !v.owner.is_empty() {
+        desc.push_str(&format!("\nAwakener: {}", v.owner));
+    }
+    desc.push_str(&format!("\n\n{}", v.effect));
+    let mut embed = CreateEmbed::new()
+        .title(&v.name)
+        .url(morimens::page_url(&v.name))
+        .colour(0x6B4E9B)
+        .description(crate::patchnotes::truncate(&desc, 3800))
+        .footer(CreateEmbedFooter::new("Source: Morimens Wiki (Fandom)"));
+    if let Some(url) = &v.image {
+        embed = embed.thumbnail(url);
+    }
+    embed
+}
+
 fn plural(n: usize) -> &'static str {
     if n == 1 { "" } else { "s" }
 }
 
-/// The embed for a shared comp: units in order, then the note.
+/// The reply for `/box add`: what was added, what was already there, and what was refused.
+fn add_summary(label: &str, names: &[String], results: &[Result<bool, String>]) -> String {
+    let (mut added, mut present, mut failed) = (Vec::new(), Vec::new(), Vec::new());
+    for (n, r) in names.iter().zip(results) {
+        match r {
+            Ok(true) => added.push(format!("**{n}**")),
+            Ok(false) => present.push(format!("**{n}**")),
+            Err(msg) => failed.push(format!("**{n}**: {msg}")),
+        }
+    }
+    let mut lines = Vec::new();
+    if !added.is_empty() {
+        lines.push(format!("Added {} to your {label} box.", added.join(", ")));
+    }
+    if !present.is_empty() {
+        lines.push(format!("Already in your {label} box: {}.", present.join(", ")));
+    }
+    lines.extend(failed);
+    lines.join("\n")
+}
+
+/// A saved name as shown to users. FGO names saved in Japanese are shown in English.
+fn display_name<'a>(game: &str, name: &'a str) -> &'a str {
+    if game == "fgo" { crate::atlas::english_name(name) } else { name }
+}
+
+/// The embed for a shared comp: units in order, each linked to its page, then the note.
 fn comp_embed(owner: &str, game: &str, name: &str, comp: &crate::userspace::Comp) -> CreateEmbed {
+    // `game` is the label; the link builder wants the key.
+    let key = crate::userspace::GAMES.iter().find(|(_, label)| *label == game).map(|(k, _)| *k);
     let mut desc = String::new();
     for (i, unit) in comp.units.iter().enumerate() {
-        desc.push_str(&format!("**{}.** {unit}\n", i + 1));
+        let unit = display_name(key.unwrap_or(""), unit);
+        let linked = match key.and_then(|k| crate::userspace::unit_url(k, unit)) {
+            // Brackets in a name would break the markdown link, so escape them.
+            Some(url) => format!("[{}]({url})", unit.replace('[', "\\[").replace(']', "\\]")),
+            None => unit.to_string(),
+        };
+        desc.push_str(&format!("**{}.** {linked}\n", i + 1));
     }
     if let Some(note) = &comp.note {
         desc.push_str(&format!("\n{note}"));
@@ -130,7 +220,7 @@ fn box_text(space: &crate::userspace::Space, game: &str, label: &str) -> String 
     let Some(b) = space.games.get(game) else {
         return format!("Your {label} box is empty. Add characters with `/box add`.");
     };
-    let chars = if b.characters.is_empty() { "none yet".to_string() } else { b.characters.join(", ") };
+    let chars = if b.characters.is_empty() { "none yet".to_string() } else { b.characters.iter().map(|c| display_name(game, c)).collect::<Vec<_>>().join(", ") };
     let comps = if b.comps.is_empty() { "none yet".to_string() } else { b.comps.keys().cloned().collect::<Vec<_>>().join(", ") };
     format!("**{label} box** ({} characters)\n{chars}\n\n**Comps:** {comps}", b.characters.len())
 }
@@ -183,6 +273,7 @@ pub struct Handler {
     pub limbus: Arc<RwLock<LimbusIndex>>,
     pub limbus_api: String,
     pub ptn: Arc<RwLock<Vec<Sinner>>>,
+    pub morimens: Arc<RwLock<morimens::Index>>,
     pub r1999: Arc<RwLock<R1999Index>>,
     pub r1999_api: String,
     pub pgr: Arc<RwLock<PgrIndex>>,
@@ -355,6 +446,13 @@ impl EventHandler for Handler {
                     .required(true)
                     .set_autocomplete(true),
             );
+        let morimens_cmd = CreateCommand::new("morimens")
+            .description("Show a Morimens Awakener's Exalt, Command Cards and Enlightens (English)")
+            .add_option(
+                CreateCommandOption::new(CommandOptionType::String, "name", "Awakener name, start typing to search")
+                    .required(true)
+                    .set_autocomplete(true),
+            );
         // `/weapon` groups all the weapon-like lookups under one command. Each game is a subcommand.
         let weapon_cmd = CreateCommand::new("weapon")
             .description("Show a weapon, Light Cone, W-Engine, Arc, E.G.O, Psychube, Artifact or Support Card")
@@ -471,6 +569,14 @@ impl EventHandler for Handler {
                     ),
             )
             .add_option(
+                CreateCommandOption::new(CommandOptionType::SubCommand, "morimens", "Morimens Wheel of Destiny")
+                    .add_sub_option(
+                        CreateCommandOption::new(CommandOptionType::String, "name", "Wheel name, start typing to search")
+                            .required(true)
+                            .set_autocomplete(true),
+                    ),
+            )
+            .add_option(
                 CreateCommandOption::new(CommandOptionType::SubCommand, "gbf", "Granblue Fantasy weapon (stats & skills)")
                     .add_sub_option(
                         CreateCommandOption::new(CommandOptionType::String, "name", "Weapon name, start typing to search")
@@ -502,7 +608,8 @@ impl EventHandler for Handler {
                     .add_string_choice("Umamusume: Pretty Derby", "umamusume")
                     .add_string_choice("Girls' Frontline 2: Exilium (GFL2)", "gfl2")
                     .add_string_choice("Epic Seven (E7)", "e7")
-                    .add_string_choice("Granblue Fantasy (GBF)", "gbf"),
+                    .add_string_choice("Granblue Fantasy (GBF)", "gbf")
+                    .add_string_choice("Morimens", "morimens"),
             );
         let mut patch_game = CreateCommandOption::new(CommandOptionType::String, "game", "Choose a game").required(true);
         for (key, name) in crate::patchnotes::choices() {
@@ -518,7 +625,7 @@ impl EventHandler for Handler {
             events_game = events_game.add_string_choice(label, key);
         }
         let events_cmd = CreateCommand::new("events")
-            .description("Events running right now (FGO JP, Arknights)")
+            .description("Events running right now (FGO JP, Arknights, Morimens)")
             .add_option(events_game);
         let mut banner_game = CreateCommandOption::new(CommandOptionType::String, "game", "Game").required(true);
         for (key, name) in crate::banners::choices() {
@@ -540,9 +647,9 @@ impl EventHandler for Handler {
         let box_cmd = CreateCommand::new("box")
             .description("Your box: the characters you own, per game")
             .add_option(
-                CreateCommandOption::new(CommandOptionType::SubCommand, "add", "Add a character to your box")
+                CreateCommandOption::new(CommandOptionType::SubCommand, "add", "Add characters to your box")
                     .add_sub_option(userspace_game_option(true))
-                    .add_sub_option(CreateCommandOption::new(CommandOptionType::String, "name", "Character name, suggested from the game's list").required(true).set_autocomplete(true)),
+                    .add_sub_option(CreateCommandOption::new(CommandOptionType::String, "name", "Character name, suggested from the game's list. Separate several with commas").required(true).set_autocomplete(true)),
             )
             .add_option(
                 CreateCommandOption::new(CommandOptionType::SubCommand, "remove", "Remove a character from your box")
@@ -603,7 +710,7 @@ impl EventHandler for Handler {
             vec![
                 cmd, nikke_cmd, student_cmd, agent_cmd, bd2_cmd, genshin_cmd, hi3_cmd, hsr_cmd, resonator_cmd,
                 arknights_cmd, endfield_cmd, azurlane_cmd, nte_cmd, limbus_cmd, r1999_cmd, ptn_cmd, pgr_cmd,
-                uma_cmd, gfl2_cmd, e7_cmd, gbf_cmd, weapon_cmd, search_cmd, tierlist_cmd, patch_cmd, config_cmd, redeem_cmd,
+                uma_cmd, gfl2_cmd, e7_cmd, gbf_cmd, morimens_cmd, weapon_cmd, search_cmd, tierlist_cmd, patch_cmd, config_cmd, redeem_cmd,
                 events_cmd, banner_cmd, status_cmd, space_cmd, box_cmd, comp_cmd, comp_save_cmd, comp_delete_cmd,
             ],
         )
@@ -642,7 +749,7 @@ impl EventHandler for Handler {
         }
         let Some(channel) = guild.system_channel_id else { return };
         let text = "Thanks for adding **Chaldea Helper**! Alerts stay off until a member with **Manage Server** sets them up:\n\
-            `/config channel` (where alerts go), `/config track <game>` (fgo, nikke, arknights, genshin, hsr), and optionally `/config ping` (a role to mention).";
+            `/config channel` (where alerts go), `/config track <game>` (fgo, nikke, morimens, arknights, genshin, hsr), and optionally `/config ping` (a role to mention).";
         if let Err(e) = channel.send_message(&ctx.http, CreateMessage::new().content(text)).await {
             warn!("could not post setup hint in server {}: {e:#}", guild.id);
         }
@@ -769,7 +876,7 @@ impl EventHandler for Handler {
                     warn!("config reply failed: {e:#}");
                 }
             }
-            Interaction::Command(cmd) if matches!(cmd.data.name.as_str(), "servant" | "nikke" | "student" | "agent" | "bd2" | "genshin" | "hi3" | "hsr" | "resonator" | "arknights" | "endfield" | "azurlane" | "nte" | "limbus" | "r1999" | "ptn" | "pgr" | "uma" | "gfl2" | "e7" | "gbf" | "weapon" | "search" | "tier-list" | "patch-notes") => {
+            Interaction::Command(cmd) if matches!(cmd.data.name.as_str(), "servant" | "nikke" | "student" | "agent" | "bd2" | "genshin" | "hi3" | "hsr" | "resonator" | "arknights" | "endfield" | "azurlane" | "nte" | "limbus" | "r1999" | "ptn" | "pgr" | "uma" | "gfl2" | "e7" | "gbf" | "morimens" | "weapon" | "search" | "tier-list" | "patch-notes") => {
                 // Pull out the subcommand name (only `/weapon` uses one) and the text the user typed.
                 let resolved = cmd.data.options();
                 let (subcmd, arg) = match resolved.first() {
@@ -973,11 +1080,20 @@ impl Handler {
                 };
                 let name = str_opt(sub_opts, "name").unwrap_or("").trim().to_string();
                 match *sub {
-                    "add" => match self.spaces_update(me, |s| s.add_character(game, &name)).await {
-                        Ok(Ok(true)) => say(format!("Added **{name}** to your {label} box.")),
-                        Ok(Ok(false)) => say(format!("**{name}** is already in your {label} box.")),
-                        Ok(Err(msg)) | Err(msg) => say(msg),
-                    },
+                    "add" => {
+                        let names = userspace::parse_units(&name);
+                        if names.is_empty() {
+                            return say("Give at least one character name.");
+                        }
+                        // One save for the whole list. Each name is added or reported on its own.
+                        let results = self
+                            .spaces_update(me, |s| names.iter().map(|n| s.add_character(game, n)).collect::<Vec<_>>())
+                            .await;
+                        match results {
+                            Ok(results) => say(add_summary(label, &names, &results)),
+                            Err(msg) => say(msg),
+                        }
+                    }
                     "remove" => match self.spaces_update(me, |s| s.remove_character(game, &name)).await {
                         Ok(Ok(true)) => say(format!("Removed **{name}** from your {label} box.")),
                         Ok(Ok(false)) => say(format!("**{name}** isn't in your {label} box.")),
@@ -1196,6 +1312,11 @@ impl Handler {
                 let idx = self.limbus.read().unwrap();
                 search(&idx.identities, q, 25).into_iter().map(|i| (i.title.clone(), i.title.clone())).collect()
             }
+            "morimens" | "weapon/morimens" => {
+                let idx = self.morimens.read().unwrap();
+                let list = if key == "morimens" { &idx.chars } else { &idx.wheels };
+                search(list, q, 25).into_iter().map(|e| (e.title.clone(), e.title.clone())).collect()
+            }
             "ptn" => {
                 let idx = self.ptn.read().unwrap();
                 search(&idx, q, 25).into_iter().map(|s| (s.title.clone(), s.title.clone())).collect()
@@ -1382,25 +1503,31 @@ impl Handler {
                 .map(|b| {
                     b.characters
                         .iter()
-                        .filter(|c| c.to_lowercase().contains(&needle))
+                        // Shown and matched in English; the value stays as saved so removal finds it.
+                        .filter(|c| display_name(&game, c).to_lowercase().contains(&needle))
                         .take(25)
-                        .map(|c| (c.clone(), c.clone()))
+                        .map(|c| (display_name(&game, c).to_string(), c.clone()))
                         .collect()
                 })
                 .unwrap_or_default();
         }
-        self.game_name_choices(&game, q)
+        self.list_name_choices(&game, q)
     }
 
-    /// Unit suggestions for `/comp-save`. The text after the last comma is searched, and the names typed
-    /// before it are kept, so picking one adds it to the list instead of replacing the whole field.
+    /// Unit suggestions for `/comp-save`.
     fn comp_units_choices(&self, options: &[CommandDataOption], q: &str) -> Vec<(String, String)> {
         let Some(game) = ac_str(options, "game") else { return Vec::new() };
+        self.list_name_choices(&game, q)
+    }
+
+    /// Suggestions for a comma-separated list of names. The text after the last comma is searched, and the
+    /// names typed before it are kept, so picking one adds it to the list instead of replacing the whole field.
+    fn list_name_choices(&self, game: &str, q: &str) -> Vec<(String, String)> {
         let (head, last) = match q.rfind(',') {
             Some(i) => (q[..i].trim_end(), q[i + 1..].trim()),
             None => ("", q.trim()),
         };
-        self.game_name_choices(&game, last)
+        self.game_name_choices(game, last)
             .into_iter()
             .filter_map(|(name, _)| {
                 let value = if head.is_empty() { name } else { format!("{head}, {name}") };
@@ -1447,6 +1574,7 @@ impl Handler {
                 let idx = self.hi3.read().unwrap();
                 search(&idx.battlesuits, q, 25).into_iter().map(|s| s.name.clone()).collect()
             }
+            "morimens" => self.cached_choices("morimens", q).into_iter().map(|(name, _)| name).collect(),
             "nikke" => {
                 let list = self.nikkes.read().unwrap();
                 search(&list, q, 25).into_iter().map(|n| n.name.clone()).collect()
@@ -1509,6 +1637,8 @@ impl Handler {
             "limbus" => self.limbus_id(arg).await,
             "r1999" => self.r1999_char(arg).await,
             "ptn" => self.ptn_char(arg).await,
+            "morimens" => self.morimens_char(arg).await,
+            "weapon/morimens" => self.morimens_wheel(arg).await,
             "pgr" => self.pgr_char(arg).await,
             "uma" => self.uma_char(arg),
             "gfl2" => self.gfl2_doll(arg).await,
@@ -1753,6 +1883,44 @@ impl Handler {
 
     /// Path to Nowhere Sinner lookup. Fetches the stats page and the portrait at the same time. The portrait
     /// is optional, so a missing one just leaves the image off.
+    /// The wiki page title for what the user typed, from the Awakener or Wheel list.
+    fn morimens_title(&self, arg: &str, wheel: bool) -> Result<String, String> {
+        let idx = self.morimens.read().unwrap();
+        let list = if wheel { &idx.wheels } else { &idx.chars };
+        if list.is_empty() {
+            return Err("Morimens database is still loading, try again in a moment (╥﹏╥)".into());
+        }
+        list.iter()
+            .find(|e| e.title.eq_ignore_ascii_case(arg))
+            .or_else(|| search(list, arg, 1).first().copied())
+            .map(|e| e.title.clone())
+            .ok_or_else(|| format!("No Morimens {} found for `{arg}` (≧﹏≦)", if wheel { "Wheel of Destiny" } else { "Awakener" }))
+    }
+
+    async fn morimens_char(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
+        let title = self.morimens_title(arg, false)?;
+        match morimens::fetch_char(&self.http, &title).await {
+            Ok(Some(v)) => Ok(morimens_char_embeds(&v)),
+            Ok(None) => Err("Awakener not found on the Morimens Wiki.".into()),
+            Err(e) => {
+                warn!("morimens awakener fetch failed: {e:#}");
+                Err("Morimens Wiki didn't answer, try again in a moment (╥﹏╥)".into())
+            }
+        }
+    }
+
+    async fn morimens_wheel(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
+        let title = self.morimens_title(arg, true)?;
+        match morimens::fetch_wheel(&self.http, &title).await {
+            Ok(Some(v)) => Ok(vec![morimens_wheel_embed(&v)]),
+            Ok(None) => Err("Wheel of Destiny not found on the Morimens Wiki.".into()),
+            Err(e) => {
+                warn!("morimens wheel fetch failed: {e:#}");
+                Err("Morimens Wiki didn't answer, try again in a moment (╥﹏╥)".into())
+            }
+        }
+    }
+
     async fn ptn_char(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
         let title = {
             let list = self.ptn.read().unwrap();

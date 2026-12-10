@@ -228,6 +228,17 @@ const LISTS: &[TierListInfo] = &[
         table: "```\nRating    | Content Focus\n----------+---------------------------------------------\n10.0      | Core Grands, 150 Eternals & Evokers\n9.5–9.9   | Top Guild War (GW) burst, FA & HL staples\n9.0–9.4   | Solid elemental specialists & flex units\n```",
         extra_links: "• [GBF Wiki Character Tier List](https://gbf.wiki/Character_Tier_List)\n• [GameWith JP Tier List](https://xn--bck3aza1a2if6kra4ee0hf.gamewith.jp/article/show/20722)\n• [Granblue.team Grid Builder](https://granblue.team/)",
     },
+    TierListInfo {
+        key: "morimens",
+        title: "Morimens — Awakener Tier List (Game.Guide)",
+        url: "https://www.game.guide/morimens-tier-list",
+        source: "Game.Guide",
+        colour: 0x6B4E9B,
+        image: "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/3052450/header.jpg",
+        summary: "Community **Morimens** Awakener rankings. [Game.Guide](https://www.game.guide/morimens-tier-list) takes the median of several tier lists.",
+        table: "```\nWhat to compare | Why\n----------------+--------------------------------\nRealm           | Chaos, Aequor, Caro, Ultra\nRole            | Assault, Warden, Chorus\nDate            | Rankings shift with each version\n```",
+        extra_links: "• [Game.Guide Tier List](https://www.game.guide/morimens-tier-list)\n• [SKeyDB Database](https://skeydb.com/database)\n• [Morimens Wiki](https://morimens.fandom.com/wiki/Morimens_Wiki)",
+    },
 ];
 
 /// Builds the tier-list embed for `game`. Returns `None` if we have no entry for that game.
@@ -250,11 +261,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn all_nineteen_games_have_tier_lists() {
+    fn every_game_has_a_tier_list() {
         for g in [
             "fgo", "nikke", "bluearchive", "zzz", "bd2", "genshin", "hsr", "wuwa",
             "arknights", "endfield", "azurlane", "nte", "limbus", "r1999", "pgr", "umamusume",
-            "gfl2", "e7", "gbf",
+            "gfl2", "e7", "gbf", "morimens",
         ] {
             assert!(embed_for(g).is_some(), "missing tier list for {g}");
         }

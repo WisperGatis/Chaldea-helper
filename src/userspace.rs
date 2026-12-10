@@ -8,13 +8,14 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::{Path, PathBuf}};
 
 /// Games with a userspace box: (key, label). Keys are what commands and the file use.
-pub const GAMES: [(&str, &str); 6] = [
+pub const GAMES: [(&str, &str); 7] = [
     ("genshin", "Genshin Impact"),
     ("hsr", "Honkai: Star Rail"),
     ("zzz", "Zenless Zone Zero"),
     ("hi3", "Honkai Impact 3rd"),
     ("nikke", "NIKKE"),
     ("fgo", "Fate/Grand Order"),
+    ("morimens", "Morimens"),
 ];
 
 /// Limits keep one user's data and the JSON file small.
@@ -109,6 +110,46 @@ fn check_comp(name: &str, units: Vec<String>, note: Option<String>) -> Result<(S
         other => other,
     };
     Ok((name, units, note))
+}
+
+/// Prydwen slugs that don't follow the name's word order.
+const NIKKE_SLUGS: &[(&str, &str)] = &[("anis-sparkling-summer", "sparkling-summer-anis")];
+
+/// The page for a unit: Prydwen for NIKKE, the game's Fandom wiki otherwise. The link is built
+/// from the name alone, so a misspelled or made-up name leads to a missing page.
+/// `None` for an unknown game.
+pub fn unit_url(game: &str, name: &str) -> Option<String> {
+    if game == "nikke" {
+        // "D: Killer Wife" -> "d-killer-wife"
+        let slug = name
+            .to_lowercase()
+            .replace(['\'', '’'], "")
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .collect::<Vec<_>>()
+            .join("-");
+        let slug = NIKKE_SLUGS.iter().find(|(from, _)| *from == slug).map_or(slug.as_str(), |(_, to)| *to);
+        return (!slug.is_empty()).then(|| format!("https://www.prydwen.gg/nikke/characters/{slug}"));
+    }
+    let wiki = match game {
+        "genshin" => "genshin-impact",
+        "hsr" => "honkai-star-rail",
+        "zzz" => "zenless-zone-zero",
+        "hi3" => "honkaiimpact3",
+        "fgo" => "fategrandorder",
+        "morimens" => "morimens",
+        _ => return None,
+    };
+    // Percent-encoding everything unusual also keeps ")" from ending the markdown link early.
+    let page: String = name
+        .replace(' ', "_")
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect();
+    Some(format!("https://{wiki}.fandom.com/wiki/{page}"))
 }
 
 /// Finds a key in `map` ignoring ASCII case, so "Kafka" and "kafka" are the same entry.
@@ -327,6 +368,19 @@ mod tests {
         assert!(s.add_character("wuwa", "Calcharo").is_err());
         assert!(s.add_character("genshin", "   ").is_err());
         assert!(s.add_character("genshin", &"x".repeat(MAX_NAME + 1)).is_err());
+    }
+
+    #[test]
+    fn unit_urls_point_at_prydwen_or_the_wiki() {
+        let url = |g, n| unit_url(g, n).unwrap();
+        assert_eq!(url("nikke", "D: Killer Wife"), "https://www.prydwen.gg/nikke/characters/d-killer-wife");
+        assert_eq!(url("nikke", "Anis: Sparkling Summer"), "https://www.prydwen.gg/nikke/characters/sparkling-summer-anis");
+        assert_eq!(url("hsr", "Dan Heng (Imbibitor Lunae)"), "https://honkai-star-rail.fandom.com/wiki/Dan_Heng_%28Imbibitor_Lunae%29");
+        assert_eq!(unit_url("nope", "x"), None);
+        assert_eq!(unit_url("nikke", "???"), None);
+        for (key, _) in GAMES {
+            assert!(unit_url(key, "Name").is_some(), "{key} has no unit page");
+        }
     }
 
     #[test]

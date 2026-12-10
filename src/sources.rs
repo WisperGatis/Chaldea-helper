@@ -94,6 +94,11 @@ pub async fn nikke_store(http: &Client, bundle_id: &str, country: &str) -> Resul
     app_store(http, "NIKKE", "NIKKE (NA, App Store)", bundle_id, country).await
 }
 
+/// Official Morimens App Store listing via Apple's public lookup API.
+pub async fn morimens_store(http: &Client, bundle_id: &str, country: &str) -> Result<Observation> {
+    app_store(http, "Morimens", "Morimens (App Store)", bundle_id, country).await
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -125,6 +130,14 @@ mod tests {
         println!("{} {} {:?}", o.source, o.version, o.link);
         assert!(!o.version.is_empty());
         assert!(!o.version.contains('?'));
+    }
+
+    #[tokio::test]
+    #[ignore] // network: cargo test -- --ignored --nocapture
+    async fn live_morimens_store() {
+        let o = super::morimens_store(&super::client().unwrap(), "com.qookkagames.z1.hk", "us").await.unwrap();
+        println!("{} {} {:?}", o.source, o.version, o.link);
+        assert!(!o.version.is_empty());
     }
 
     #[tokio::test]

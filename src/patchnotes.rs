@@ -42,6 +42,7 @@ const GAMES: &[Game] = &[
     Game { key: "e7", name: "Epic Seven", colour: 0x1ABC9C, feed: Feed::Steam(5019180) },
     Game { key: "gbf", name: "Granblue Fantasy", colour: 0x2980B9, feed: Feed::Steam(767320) },
     Game { key: "hi3", name: "Honkai Impact 3rd", colour: 0xE74C3C, feed: Feed::Steam(1671200) },
+    Game { key: "morimens", name: "Morimens", colour: 0x6B4E9B, feed: Feed::Steam(crate::morimens::STEAM_APP) },
 ];
 
 /// (key, display name) for building the command's choices.
@@ -73,7 +74,9 @@ pub(crate) fn clean(raw: &str) -> String {
         (r"(?is)\[img[^\]]*\].*?\[/img\]", ""),
         (r"(?is)<img[^>]*>", ""),
         (r"(?i)\[/?(h\d)\]", "\n**"),
-        (r"(?i)<br\s*/?>|</p>|</div>|</li>", "\n"),
+        (r"(?i)<br\s*/?>|</p>|</div>|</li>|\[/p\]", "\n"),
+        // Steam escapes a literal bracket heading as `\[Title]`.
+        (r"\\\[([^\]\n]{1,60})\]", "\n**$1**\n"),
         (r"(?i)\[\*\]|<li[^>]*>", "\n• "),
         (r"(?is)\[url=[^\]]*\](.*?)\[/url\]", "$1"),
         (r"(?i)\[/?b\]|<b>|</b>|<strong>|</strong>", "**"),
@@ -193,7 +196,7 @@ struct SteamItem {
     date: i64,
 }
 
-async fn steam(http: &reqwest::Client, app: u32) -> Result<Vec<Post>, String> {
+pub(crate) async fn steam(http: &reqwest::Client, app: u32) -> Result<Vec<Post>, String> {
     let r: SteamResp = http
         .get(format!("https://api.steampowered.com/ISteamNews/GetNewsForApp/v2/?appid={app}&count=30&maxlength=4000"))
         .send()
@@ -284,7 +287,7 @@ pub async fn embed_for(http: &reqwest::Client, key: &str) -> Result<CreateEmbed,
     let notes_like = |t: &str| {
         let t = t.to_lowercase();
         t.contains("update details") || t.contains("patch notes") || t.contains("update notes") || t.contains("update content")
-            || t.contains("version update") || t.contains("new content in") || t.contains("scheduled update")
+            || t.contains("version update") || t.contains("maintenance announcement") || t.contains("new content in") || t.contains("scheduled update")
     };
     let best = posts
         .iter()
@@ -327,6 +330,13 @@ pub async fn embed_for(http: &reqwest::Client, key: &str) -> Result<CreateEmbed,
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    #[ignore] // network: cargo test -- --ignored --nocapture
+    async fn live_morimens_patch_notes() {
+        let embed = super::embed_for(&crate::sources::client().unwrap(), "morimens").await.unwrap();
+        println!("{}", serde_json::to_string_pretty(&embed).unwrap());
+    }
+
     use super::*;
 
     #[test]

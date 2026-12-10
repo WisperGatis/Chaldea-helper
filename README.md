@@ -8,13 +8,14 @@ It watches these every *X* hours:
 2. **Atlas Academy `/info`** (on by default): the official JP master-data version, so you know when the game's data updates too.
 
 3. **NIKKE (global/NA)**: store version and release notes from Apple's public lookup API (on by default).
+4. **Morimens**: store version and release notes from the same API, US store (on by default).
 
 When a version changes, the bot posts an embed in your channel (optionally pinging a role). The first run only records a baseline, so there is no spam on startup. Last-seen versions are kept in `state.json`, so restarts are safe.
 
 ## `/config` — per-server settings (Manage Server required)
 Each server can choose where its alerts go and which games it follows, without touching the bot's `.env`.
 - **`/config channel [channel]`** — send this server's alerts to a channel (defaults to the current one)
-- **`/config track <game>`** — start alerts for `FGO JP`, `NIKKE`, `Arknights`, `Genshin`, `HSR`, `ZZZ` or `HI3` (updates, events, notices/banners and resets where the game has them)
+- **`/config track <game>`** — start alerts for `FGO JP`, `NIKKE`, `Arknights`, `Genshin`, `HSR`, `ZZZ`, `HI3` or `Morimens` (updates, events, notices/banners and resets where the game has them)
 - **`/config untrack <game>`** — stop alerts for a game
 - **`/config ping [role]`** — mention a role in this server's alerts (leave the role empty to clear)
 - **`/config show`** — show the alert channel, ping role and tracked games
@@ -32,17 +33,20 @@ Games with dated events get two alerts per event, sent to the channels that foll
 
 `/events` lists what is running right now, grouped by game. It takes an optional `game` to show one game only.
 
-Games covered now (`EVENT_GAMES`, default `fgo,arknights`):
+Games covered now (`EVENT_GAMES`, default `fgo,arknights,morimens`):
 - **FGO JP:** main event quests from Atlas Academy's master-data export (`nice_event.json`), in Japanese. The export is downloaded only when Atlas reports a new JP version, which usually means the game was just patched, and at least once a day. Open-ended quests (Atlas uses 2030-01-01 as their end) are skipped, since they have no end to warn about.
 - **Arknights:** activities from the English game data (`activity_table.json`), refetched daily.
+- **Morimens:** the dated sections of the official Steam announcements (times written in UTC+8), refetched daily.
 
 Event data is cached in `events.json`, next to `state.json`. The first fetch for a game records what is already running without announcing it, so a restart doesn't spam. Upcoming events still alert when they start. The bot checks on its poll interval, so a start alert can arrive up to one interval late. Event times are shown in each reader's timezone.
 
-Not covered yet: dated banner schedules for Zenless Zone Zero, Honkai Impact 3rd and most other games (see `/banner`), maintenance windows for games other than the four above, and "last day to spend event currency" alerts. Those need a schedule source per game.
+Not covered yet: dated banner schedules for Zenless Zone Zero, Honkai Impact 3rd and most other games (see `/banner`), maintenance windows for games other than the five below, and "last day to spend event currency" alerts. Those need a schedule source per game.
 
-## Maintenance and banner alerts (Genshin, HSR, ZZZ, HI3)
+## Maintenance and banner alerts (Genshin, HSR, ZZZ, HI3, Morimens)
 
 The bot reads HoYoLAB's official Notices feed for Genshin Impact, Honkai: Star Rail, Zenless Zone Zero and Honkai Impact 3rd. A new post alerts the channels that follow the game when its title mentions **maintenance**, a **warp** (HSR's banner posts are titled "Event Warp: Phase I/II"), a **banner**, or, for ZZZ only, a **channel** ("V3.4 Limited-Time Channels") or **signal search**. Each alert links to the notice.
+
+Morimens uses its official Steam announcements instead, and also alerts on **new awakener** titles.
 
 The HI3 "warp" keyword also matches its update announcements (for example "Flickers of a Spacetime Warp v8.3 Update Announcement"), so those can alert too.
 
@@ -60,8 +64,9 @@ At each game's daily reset the bot posts "🌅 daily reset!" with a short checkl
 |---|---|---|
 | FGO JP | `19:00` | 04:00 JST |
 | NIKKE | `19:00` | Same time as FGO JP. That's 20:00 in Zurich in winter and 21:00 in summer. Override with `NIKKE_RESET_UTC` if it ever changes |
+| Morimens | `01:00` | 09:00 server time (UTC+8). The hour comes from community sources, so check the in-game countdown. Override with `MORIMENS_RESET_UTC` |
 
-Set `RESET_GAMES=fgo` (or `nikke`) to limit it, or `RESET_REMINDERS=false` to turn it off.
+Set `RESET_GAMES=fgo` (or `nikke`, `morimens`, comma-separated) to limit it, or `RESET_REMINDERS=false` to turn it off.
 
 ## Security: no tokens in the repo
 
@@ -99,10 +104,11 @@ cp .env.example .env   # then edit it
 | `FGO_BUNDLE_ID`, `FGO_STORE_COUNTRY` | no | Default `com.aniplex.fategrandorder` and `jp` |
 | `CHECK_INTERVAL_HOURS` | no | Default `3` (decimals OK) |
 | `ATLAS_CHECK` | no | Default `true` |
-| `ENABLE_COMMANDS` | no | Default `true`. Enables `/search`, `/ptn`, `/servant`, `/nikke`, `/student`, `/agent`, `/bd2`, `/genshin`, `/hi3`, `/hsr`, `/resonator`, `/arknights`, `/endfield`, `/azurlane`, `/nte`, `/weapon`, `/tier-list`, `/patch-notes`, `/events` and `/config` (keeps a gateway connection open) |
+| `ENABLE_COMMANDS` | no | Default `true`. Enables `/search`, `/ptn`, `/servant`, `/nikke`, `/student`, `/agent`, `/bd2`, `/genshin`, `/hi3`, `/hsr`, `/resonator`, `/arknights`, `/endfield`, `/azurlane`, `/nte`, `/morimens`, `/weapon`, `/tier-list`, `/patch-notes`, `/events` and `/config` (keeps a gateway connection open) |
 | `NIKKE_CHECK` | no | Default `true` |
-| `EVENT_ALERTS`, `EVENT_GAMES` | no | Default `true` and `fgo,arknights`. Event start and ending-soon alerts, see *Event alerts and `/events`* |
-| `NOTICE_ALERTS` | no | Default `true`. Genshin, HSR, ZZZ and HI3 maintenance and banner alerts, see *Maintenance and banner alerts* |
+| `MORIMENS_CHECK`, `MORIMENS_BUNDLE_ID`, `MORIMENS_STORE_COUNTRY` | no | Default `true`, `com.qookkagames.z1.hk` and `us` |
+| `EVENT_ALERTS`, `EVENT_GAMES` | no | Default `true` and `fgo,arknights,morimens`. Event start and ending-soon alerts, see *Event alerts and `/events`* |
+| `NOTICE_ALERTS` | no | Default `true`. Genshin, HSR, ZZZ, HI3 and Morimens maintenance and banner alerts, see *Maintenance and banner alerts* |
 | `NIKKE_API_URL` | no | Default `https://nikke-api.pages.dev` (data source for `/nikke`) |
 | `SCHALEDB_URL` | no | Default `https://schaledb.com` (data source for `/student`) |
 | `ZZZ_API_URL` | no | Default `https://static.nanoka.cc` (data source for `/agent` & `/weapon zzz`) |
@@ -116,7 +122,7 @@ cp .env.example .env   # then edit it
 | `ENDFIELD_API_URL` | no | Default `https://api.dotgg.gg` (data source for `/endfield` & `/weapon endfield`) |
 | `AZURLANE_API_URL` | no | Default `AzurAPI/azurapi-js-setup` base URL (data source for `/azurlane` & `/weapon azurlane`) |
 | `NTE_API_URL` | no | Default `https://static.nanoka.cc` (data source for `/nte` & `/weapon nte`) |
-| `RESET_REMINDERS`, `RESET_GAMES`, `FGO_RESET_UTC`, `NIKKE_RESET_UTC`, `RESET_WARN_MINUTES` | no | See *Daily reset reminders* |
+| `RESET_REMINDERS`, `RESET_GAMES`, `FGO_RESET_UTC`, `NIKKE_RESET_UTC`, `MORIMENS_RESET_UTC`, `RESET_WARN_MINUTES` | no | See *Daily reset reminders* |
 | `NIKKE_CODES` | no | Default `true`. Announce newly active NIKKE redeem codes to the env channel and to servers that follow NIKKE. Also needed for `/redeem-code`'s memory of what's new. |
 | `PING_ROLE_ID` | no | Role to ping in the `DISCORD_CHANNEL_ID` channel. Servers set their own with `/config ping`. |
 | `STATE_PATH` | no | Default `state.json` |
@@ -210,11 +216,15 @@ Data and images come from [nanoka.cc](https://nte.nanoka.cc) (unofficial, free, 
 - **`/e7 <name>`** — **Epic Seven** Heroes (rarity, element, class, zodiac, Lv.60 awakened stats, S1–S3 skills & Soulburn; data from Fribbels & `epic7db.com`).
 - **`/gbf <name>`** — **Granblue Fantasy** Characters (rarity, element, race, weapon specialties, max stats, Charge Attack, Active & Support skills with official art; data from `granblue.team`).
 
+## `/morimens <name>`
+
+A Morimens Awakener's rarity, Realm, role, base stats, Exalt, Command Cards, Enlightens and talents, from the community [Morimens Wiki](https://morimens.fandom.com). Skill ranges run from Lv.1 to max. Some wiki pages are still stubs; the reply says so when there are no skill details.
+
 ## `/search <name>`
 
-Searches **every** character and weapon list at once: FGO servants, NIKKE, Blue Archive, ZZZ agents, Brown Dust 2, Genshin, HI3, HSR, WuWa, Arknights, Endfield, Azur Lane, NTE, Limbus, Path to Nowhere, Reverse: 1999, PGR, Umamusume, GFL2, Epic Seven, GBF, and every `/weapon` list. Start typing and the dropdown shows the game next to each match (round-robin, so one big list can't crowd out the others). Picking a result opens the same reply as its game's command. Typing a name and sending without picking uses the top suggestion. GBF is searched from its cached list here, so it does not call the live GBF API on every keystroke.
+Searches **every** character and weapon list at once: FGO servants, NIKKE, Blue Archive, ZZZ agents, Brown Dust 2, Genshin, HI3, HSR, WuWa, Arknights, Endfield, Azur Lane, NTE, Limbus, Path to Nowhere, Reverse: 1999, PGR, Umamusume, GFL2, Epic Seven, GBF, Morimens, and every `/weapon` list. Start typing and the dropdown shows the game next to each match (round-robin, so one big list can't crowd out the others). Picking a result opens the same reply as its game's command. Typing a name and sending without picking uses the top suggestion. GBF is searched from its cached list here, so it does not call the live GBF API on every keystroke.
 
-## `/weapon <wuwa|genshin|hi3|hsr|zzz|endfield|azurlane|nte|limbus|r1999|pgr|uma|gfl2|e7|gbf> <name>`
+## `/weapon <wuwa|genshin|hi3|hsr|zzz|endfield|azurlane|nte|limbus|r1999|pgr|uma|gfl2|e7|gbf|morimens> <name>`
 
 Weapon, Light Cone, W-Engine, Arc, E.G.O, Psychube, Artifact, Support Card and Equipment lookup separated by game (all with autocomplete, max-level stats, passives and icons):
 - `/weapon wuwa <name>` — Wuthering Waves weapons (Lv.90 stats, R1 → R5)
@@ -232,6 +242,7 @@ Weapon, Light Cone, W-Engine, Arc, E.G.O, Psychube, Artifact, Support Card and E
 - `/weapon gfl2 <name>` — Girls' Frontline 2 Weapons (ATK, substat, trait & Calib. 1 → 6 effect)
 - `/weapon e7 <name>` — Epic Seven Artifacts (class restriction, max Lv.30 stats & max-level effect)
 - `/weapon gbf <name>` — Granblue Fantasy Weapons (element, weapon type, max stats & weapon skills)
+- `/weapon morimens <name>` — Morimens Wheels of Destiny (rarity, Realm, attribute, Awakener and effect)
 
 ## `/patch-notes <game>`
 
@@ -239,7 +250,7 @@ Shows the latest official patch / update announcement for a game, plus links to 
 
 | Source | Games |
 |---|---|
-| Steam news API | Blue Archive, ZZZ, Wuthering Waves, Endfield, NTE, Limbus, Reverse: 1999, PGR, Umamusume, GFL2, Epic Seven, Granblue Fantasy, Honkai Impact 3rd |
+| Steam news API | Morimens, Blue Archive, ZZZ, Wuthering Waves, Endfield, NTE, Limbus, Reverse: 1999, PGR, Umamusume, GFL2, Epic Seven, Granblue Fantasy, Honkai Impact 3rd |
 | HoYoLAB official news API | Genshin Impact, Honkai: Star Rail |
 | Link only (no open feed found) | FGO, NIKKE, Brown Dust 2, Arknights, Azur Lane |
 
@@ -247,7 +258,7 @@ The Steam and HoYoLAB posts are quoted from the official announcement, truncated
 
 ## `/banner <game>`
 
-Lists the gacha banners running right now and the day each one ends (with the days left). Games: Genshin Impact, Honkai: Star Rail, Wuthering Waves, Limbus Company, Arknights: Endfield, Blue Archive and Azur Lane.
+Lists the gacha banners running right now and the day each one ends (with the days left). Games: Genshin Impact, Honkai: Star Rail, Wuthering Waves, Limbus Company, Arknights: Endfield, Blue Archive, Azur Lane, FGO JP (Atlas Academy), NIKKE (Global dates from [Prydwen](https://www.prydwen.gg/nikke/banners)) and Morimens (official Steam announcements, including today's pair in a daily rotation).
 
 The data comes from each game's community wiki, read through the wiki's own API (no key needed). Each game reads one banner list page: Genshin `Wish/List` and HSR `Warp/List` on Fandom, WuWa `Convene/List` on Fandom, Limbus `Extraction/Banner History` and Endfield `Headhunting/Banners` on wiki.gg, and Blue Archive's Global `Banner List`. Azur Lane has no single banner list, so the bot reads the EN news cards on the wiki main page, follows each event page and keeps the dated limited-construction picks (plus the active Capsule Rerun choices). The bot fetches the page when you run the command, so there is no cache. Dates are the ones the wiki lists. Reset hours may differ, so the footer says to check in game.
 
@@ -257,11 +268,11 @@ Not offered: Zenless Zone Zero, Honkai Impact 3rd, NIKKE, Arknights, FGO and the
 
 Each user keeps their own box of characters and their comps (teams) per game. Entry is manual, and the data is saved in `userspace.json`, next to `state.json`, keyed by Discord user id.
 
-Games: Genshin Impact, Honkai: Star Rail, Zenless Zone Zero, Honkai Impact 3rd, NIKKE and Fate/Grand Order.
+Games: Genshin Impact, Honkai: Star Rail, Zenless Zone Zero, Honkai Impact 3rd, NIKKE, Fate/Grand Order and Morimens.
 
-- **`/box add|remove|show <game>`** — manage the characters you own. `add` suggests names from the game's list as you type (Genshin, HSR, ZZZ, HI3, NIKKE and FGO) and `remove` suggests from your own box. A typed name that isn't on the list is still accepted.
+- **`/box add|remove|show <game>`** — manage the characters you own. `add` takes several names separated by commas and tells you which were added, which were already there and which were refused. It suggests names from the game's list as you type (Genshin, HSR, ZZZ, HI3, NIKKE, FGO and Morimens) and `remove` suggests from your own box. A typed name that isn't on the list is still accepted.
 - **`/comp-save <game> <name> <units> [note]`** — save a comp of up to 6 units, separated by commas. Unit names are suggested from the game's list as you type each one, and earlier names are kept. Saving a comp with the same name replaces it.
-- **`/comp <name> [game] [user]`** — show a comp. Names are suggested from the owner's comps. It replies publicly, so you can share it in the channel. If the name exists in more than one game, add `game`.
+- **`/comp <name> [game] [user]`** — show a comp. Names are suggested from the owner's comps. Each unit name links to its Prydwen page (NIKKE) or its Fandom wiki page (other games). Links are built from the name, so a misspelled name leads to a missing page. It replies publicly, so you can share it in the channel. If the name exists in more than one game, add `game`.
 - **`/comp-delete <game> <name>`** — delete one of your comps. Names are suggested from your comps for that game.
 - **`/space show`** — a summary of your userspace.
 - **`/space export`** — a backup file, sent privately to you.
@@ -278,7 +289,7 @@ It covers the App Store and Atlas checks, NIKKE redeem codes, HoYoLAB notices, e
 
 ## `/tier-list <game>`
 
-Shows a summary card with a clickable link, mode/tier overview table, extra resources and banner image pointing to the most reputable community tier list for all 19 supported games (FGO, NIKKE, Blue Archive, ZZZ, Brown Dust 2, Genshin Impact, HSR, Wuthering Waves, Arknights, Arknights: Endfield, Azur Lane, Neverness to Everness, Limbus Company, Reverse: 1999, Punishing: Gray Raven, Umamusume, Girls' Frontline 2, Epic Seven, Granblue Fantasy).
+Shows a summary card with a clickable link, mode/tier overview table, extra resources and banner image pointing to the most reputable community tier list for all 20 supported games (Morimens, FGO, NIKKE, Blue Archive, ZZZ, Brown Dust 2, Genshin Impact, HSR, Wuthering Waves, Arknights, Arknights: Endfield, Azur Lane, Neverness to Everness, Limbus Company, Reverse: 1999, Punishing: Gray Raven, Umamusume, Girls' Frontline 2, Epic Seven, Granblue Fantasy).
 
 ## Requirements
 

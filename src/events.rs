@@ -4,10 +4,11 @@
 //! - FGO JP: Atlas Academy's `nice_event` export. It is downloaded when Atlas reports a new JP
 //!   version (the game was patched) and at least once a day.
 //! - Arknights: `activity_table.json` from the English game data, refetched daily.
+//! - Morimens: dated sections of the official Steam announcements (`morimens.rs`), refetched daily.
 //!
 //! Results are cached in `events.json`, next to `state.json`. Alerts come from that cache, so they
 //! cost no network between refreshes. A failed refresh keeps the old cache.
-use crate::{config::Config, notify::Dest, sources::ATLAS_JP_SOURCE};
+use crate::{config::Config, morimens, notify::Dest, sources::ATLAS_JP_SOURCE};
 use anyhow::{anyhow, Context, Result};
 use serde::{Deserialize, Serialize};
 use serenity::builder::{CreateEmbed, CreateEmbedFooter};
@@ -30,9 +31,10 @@ const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(180);
 
 /// Games with event alerts: (key used in `EVENT_GAMES` and events.json, label in alerts, footer).
 /// Labels must match `guilds::GAMES`, which is how each server's channel is picked.
-pub const GAMES: [(&str, &str, &str); 2] = [
+pub const GAMES: [(&str, &str, &str); 3] = [
     ("fgo", "FGO JP", ATLAS_JP_SOURCE),
     ("arknights", "Arknights", "Arknights English game data (ArknightsGamedata)"),
+    ("morimens", "Morimens", "Morimens official Steam announcements"),
 ];
 
 /// (label, footer) for a game key from `GAMES`.
@@ -195,6 +197,7 @@ async fn fetch(http: &reqwest::Client, arknights_api: &str, key: &str) -> Result
     match key {
         "fgo" => fetch_fgo(http).await,
         "arknights" => fetch_arknights(http, arknights_api).await,
+        "morimens" => fetch_morimens(http).await,
         other => Err(anyhow!("no event source for '{other}'")),
     }
 }
@@ -246,6 +249,14 @@ async fn fetch_arknights(http: &reqwest::Client, base: &str) -> Result<Vec<Event
             // Zero times are placeholders, and an end before the start can't be a real window.
             (start > 0 && end > start).then(|| Event { id: id.into(), name: name.into(), start, end })
         })
+        .collect())
+}
+
+/// Morimens: the dated sections of the official Steam announcements.
+async fn fetch_morimens(http: &reqwest::Client) -> Result<Vec<Event>> {
+    Ok(morimens::sections(&morimens::fetch_news(http).await?)
+        .into_iter()
+        .map(|s| Event { id: format!("{}@{}-{}", s.title, s.start, s.end), name: s.title, start: s.start, end: s.end })
         .collect())
 }
 

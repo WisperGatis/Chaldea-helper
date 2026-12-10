@@ -1,5 +1,5 @@
 //! Maintenance and banner alerts from HoYoLAB's official Notices feed (Genshin Impact, Honkai: Star Rail,
-//! Zenless Zone Zero, Honkai Impact 3rd).
+//! Zenless Zone Zero, Honkai Impact 3rd) and from Morimens' Steam announcements.
 //!
 //! A new post alerts when its title mentions maintenance, a warp (HSR's banner posts are titled
 //! "Event Warp: Phase I/II") or a banner. Each game can add its own banner words: ZZZ calls its banners
@@ -20,15 +20,25 @@ const KEEP: usize = 200;
 /// Lowercase title words that make a post worth an alert, for every game.
 const KEYWORDS: [&str; 3] = ["maintenance", "warp", "banner"];
 
-/// Games with notice alerts: (key, label used in alerts, HoYoLAB `gids`, extra lowercase title words).
+/// Where a game's official posts come from.
+#[derive(Clone, Copy)]
+pub enum Feed {
+    /// HoYoLAB `gids` value.
+    Hoyolab(u32),
+    /// Steam app id.
+    Steam(u32),
+}
+
+/// Games with notice alerts: (key, label used in alerts, feed, extra lowercase title words).
 /// Labels must match `guilds::GAMES`, which is how each server's channel is picked.
 /// The HoYoLAB ids were checked against the live feed: 1 = Honkai Impact 3rd, 2 = Genshin Impact,
 /// 6 = Honkai: Star Rail, 8 = Zenless Zone Zero.
-pub const GAMES: [(&str, &str, u32, &[&str]); 4] = [
-    ("genshin", "Genshin Impact", 2, &[]),
-    ("hsr", "Honkai: Star Rail", 6, &[]),
-    ("zzz", "Zenless Zone Zero", 8, &["channel", "signal search"]),
-    ("hi3", "Honkai Impact 3rd", 1, &[]),
+pub const GAMES: [(&str, &str, Feed, &[&str]); 5] = [
+    ("genshin", "Genshin Impact", Feed::Hoyolab(2), &[]),
+    ("hsr", "Honkai: Star Rail", Feed::Hoyolab(6), &[]),
+    ("zzz", "Zenless Zone Zero", Feed::Hoyolab(8), &["channel", "signal search"]),
+    ("hi3", "Honkai Impact 3rd", Feed::Hoyolab(1), &[]),
+    ("morimens", "Morimens", Feed::Steam(crate::morimens::STEAM_APP), &["new awakener"]),
 ];
 
 /// On-disk record: per game key, the post links already handled.
@@ -67,8 +77,11 @@ pub async fn tick(http: &reqwest::Client, dest: &Dest, cache: &mut NoticeCache, 
     let now = now();
     let mut dirty = false;
 
-    for &(key, label, gid, extra) in &GAMES {
-        let result = patchnotes::hoyolab(http, gid).await;
+    for &(key, label, feed, extra) in &GAMES {
+        let result = match feed {
+            Feed::Hoyolab(gid) => patchnotes::hoyolab(http, gid).await,
+            Feed::Steam(app) => patchnotes::steam(http, app).await,
+        };
         crate::health::record(&format!("Notices: {label}"), &result);
         let posts = match result {
             Ok(p) => p,
@@ -92,7 +105,7 @@ pub async fn tick(http: &reqwest::Client, dest: &Dest, cache: &mut NoticeCache, 
                 continue;
             }
             if is_alert_title(&p.title, extra) && now - p.time <= MAX_AGE {
-                let embed = alert_embed(label, p);
+                let embed = alert_embed(label, feed, p);
                 if let Err(e) = dest.send(label, embed).await {
                     // Stop here and keep this post unseen, so it is retried on the next tick.
                     error!("{label} notice alert failed, will retry: {e:#}");
@@ -115,7 +128,7 @@ pub async fn tick(http: &reqwest::Client, dest: &Dest, cache: &mut NoticeCache, 
     }
 }
 
-fn alert_embed(label: &str, p: &patchnotes::Post) -> CreateEmbed {
+fn alert_embed(label: &str, feed: Feed, p: &patchnotes::Post) -> CreateEmbed {
     let body = if p.body.trim().is_empty() {
         "Open the notice for details.".to_string()
     } else {
@@ -126,7 +139,10 @@ fn alert_embed(label: &str, p: &patchnotes::Post) -> CreateEmbed {
         .url(&p.url)
         .description(body)
         .colour(0x5BC0EB)
-        .footer(CreateEmbedFooter::new("HoYoLAB official notice"))
+        .footer(CreateEmbedFooter::new(match feed {
+            Feed::Hoyolab(_) => "HoYoLAB official notice",
+            Feed::Steam(_) => "Official Steam announcement",
+        }))
 }
 
 #[cfg(test)]
