@@ -5,10 +5,13 @@
 //!   version (the game was patched) and at least once a day.
 //! - Arknights: `activity_table.json` from the English game data, refetched daily.
 //! - Morimens: dated sections of the official Steam announcements (`morimens.rs`), refetched daily.
+//! - Genshin, HSR, Wuthering Waves, Limbus, Endfield, Blue Archive, Azur Lane and NIKKE: the dated
+//!   periods from the `/banner` wiki lists (`banners::periods`). These are banner or version windows,
+//!   not every in-game event, so their alerts say "event started" just like the others.
 //!
 //! Results are cached in `events.json`, next to `state.json`. Alerts come from that cache, so they
 //! cost no network between refreshes. A failed refresh keeps the old cache.
-use crate::{config::Config, morimens, notify::Dest, sources::ATLAS_JP_SOURCE};
+use crate::{banners, config::Config, morimens, notify::Dest, sources::ATLAS_JP_SOURCE};
 use anyhow::{anyhow, Context, Result};
 use serde::{Deserialize, Serialize};
 use serenity::builder::{CreateEmbed, CreateEmbedFooter};
@@ -31,10 +34,18 @@ const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(180);
 
 /// Games with event alerts: (key used in `EVENT_GAMES` and events.json, label in alerts, footer).
 /// Labels must match `guilds::GAMES`, which is how each server's channel is picked.
-pub const GAMES: [(&str, &str, &str); 3] = [
+pub const GAMES: [(&str, &str, &str); 11] = [
     ("fgo", "FGO JP", ATLAS_JP_SOURCE),
     ("arknights", "Arknights", "Arknights English game data (ArknightsGamedata)"),
     ("morimens", "Morimens", "Morimens official Steam announcements"),
+    ("genshin", "Genshin Impact", "Genshin Impact Wiki (Fandom) banner list"),
+    ("hsr", "Honkai: Star Rail", "Honkai: Star Rail Wiki (Fandom) banner list"),
+    ("wuwa", "Wuthering Waves", "Wuthering Waves Wiki (Fandom) banner list"),
+    ("limbus", "Limbus Company", "Limbus Company Wiki (wiki.gg) banner history"),
+    ("endfield", "Arknights: Endfield", "Arknights: Endfield Wiki (wiki.gg) banner list"),
+    ("bluearchive", "Blue Archive", "Blue Archive Wiki (Global banner list)"),
+    ("azurlane", "Azur Lane", "official Azur Lane EN notices (Yostar)"),
+    ("nikke", "NIKKE", "Prydwen (Global schedule)"),
 ];
 
 /// (label, footer) for a game key from `GAMES`.
@@ -198,8 +209,31 @@ async fn fetch(http: &reqwest::Client, arknights_api: &str, key: &str) -> Result
         "fgo" => fetch_fgo(http).await,
         "arknights" => fetch_arknights(http, arknights_api).await,
         "morimens" => fetch_morimens(http).await,
+        "genshin" | "hsr" | "wuwa" | "limbus" | "endfield" | "bluearchive" | "azurlane" | "nikke" => {
+            Ok(banner_events(banners::periods(http, key).await?))
+        }
         other => Err(anyhow!("no event source for '{other}'")),
     }
+}
+
+/// Turns wiki banner periods into events. A period with no end date ("Indefinite") is skipped, since
+/// it can never end. A missing start counts as already started, so it isn't announced at baseline.
+/// The wiki gives days, so the window runs from the start of its first day to the end of its last.
+fn banner_events(groups: Vec<banners::Group>) -> Vec<Event> {
+    groups
+        .into_iter()
+        .filter_map(|g| {
+            let end = g.end?;
+            let start = g.start.unwrap_or(0);
+            let name = if g.banners.is_empty() {
+                g.version.clone()
+            } else {
+                let names: Vec<&str> = g.banners.iter().map(|(_, n)| n.as_str()).collect();
+                format!("{}: {}", g.version, names.join(", "))
+            };
+            Some(Event { id: format!("{}@{start}-{end}", g.version), name, start: start * DAY, end: (end + 1) * DAY })
+        })
+        .collect()
 }
 
 /// FGO JP: main event quests from Atlas's master-data export.
@@ -488,6 +522,29 @@ mod tests {
         let fgo = fetch_fgo(&http).await.unwrap();
         println!("fgo: {} event quests, e.g. {:?}", fgo.len(), fgo.first());
         assert!(!fgo.is_empty());
+    }
+
+    #[test]
+    fn banner_periods_become_events() {
+        let period = |version: &str, start, end, banners: Vec<(&str, &str)>| banners::Group {
+            version: version.into(),
+            start,
+            end,
+            end_label: String::new(),
+            banners: banners.into_iter().map(|(k, n)| (k.into(), n.into())).collect(),
+        };
+        let events = banner_events(vec![
+            period("Version 7.2", Some(100), Some(110), vec![("Character Event", "Furina")]),
+            period("Version 7.3", None, Some(5), vec![]),
+            // No end date: it can never end, so it gets no alert.
+            period("Standard", None, None, vec![("Standard", "Wish")]),
+        ]);
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].id, "Version 7.2@100-110");
+        assert_eq!(events[0].name, "Version 7.2: Furina");
+        assert_eq!((events[0].start, events[0].end), (100 * DAY, 111 * DAY));
+        // A missing start is treated as already started, and no banners means the version is the name.
+        assert_eq!((events[1].start, events[1].name.as_str()), (0, "Version 7.3"));
     }
 
     #[test]

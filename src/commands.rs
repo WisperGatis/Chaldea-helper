@@ -630,7 +630,7 @@ impl EventHandler for Handler {
             events_game = events_game.add_string_choice(label, key);
         }
         let events_cmd = CreateCommand::new("events")
-            .description("Events running right now (FGO JP, Arknights, Morimens)")
+            .description("Events and banner periods running right now, by game")
             .add_option(events_game);
         let mut banner_game = CreateCommandOption::new(CommandOptionType::String, "game", "Game").required(true);
         for (key, name) in crate::banners::choices() {

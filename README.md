@@ -15,7 +15,7 @@ When a version changes, the bot posts an embed in your channel (optionally pingi
 ## `/config` — per-server settings (Manage Server required)
 Each server can choose where its alerts go and which games it follows, without touching the bot's `.env`.
 - **`/config channel [channel]`** — send this server's alerts to a channel (defaults to the current one)
-- **`/config track <game>`** — start alerts for `FGO JP`, `NIKKE`, `Arknights`, `Genshin`, `HSR`, `ZZZ`, `HI3` or `Morimens` (updates, events, notices/banners and resets where the game has them)
+- **`/config track <game>`** — start alerts for `FGO JP`, `NIKKE`, `Arknights`, `Genshin`, `HSR`, `ZZZ`, `HI3`, `Morimens`, `Wuthering Waves`, `Limbus Company`, `Arknights: Endfield`, `Blue Archive` or `Azur Lane` (updates, events, notices/banners and resets where the game has them)
 - **`/config untrack <game>`** — stop alerts for a game
 - **`/config ping [role]`** — mention a role in this server's alerts (leave the role empty to clear)
 - **`/config show`** — show the alert channel, ping role and tracked games
@@ -33,14 +33,15 @@ Games with dated events get two alerts per event, sent to the channels that foll
 
 `/events` lists what is running right now, grouped by game. It takes an optional `game` to show one game only.
 
-Games covered now (`EVENT_GAMES`, default `fgo,arknights,morimens`):
+Games covered now (`EVENT_GAMES`, default `fgo,arknights,morimens,genshin,hsr,wuwa,limbus,endfield,bluearchive,azurlane,nikke`):
 - **FGO JP:** main event quests from Atlas Academy's master-data export (`nice_event.json`), in Japanese. The export is downloaded only when Atlas reports a new JP version, which usually means the game was just patched, and at least once a day. Open-ended quests (Atlas uses 2030-01-01 as their end) are skipped, since they have no end to warn about.
 - **Arknights:** activities from the English game data (`activity_table.json`), refetched daily.
 - **Morimens:** the dated sections of the official Steam announcements (times written in UTC+8), refetched daily.
+- **Genshin Impact, Honkai: Star Rail, Wuthering Waves, Limbus Company, Arknights: Endfield, Blue Archive, Azur Lane, NIKKE:** the dated periods from the same wiki and news lists that `/banner` reads, refetched daily. These are banner or version windows rather than every in-game event, and an entry with no end date is skipped. Wiki dates are whole days, so a window runs to the end of its last day (UTC). The alerts still say "event started" and "event ends within 24h".
 
 Event data is cached in `events.json`, next to `state.json`. The first fetch for a game records what is already running without announcing it, so a restart doesn't spam. Upcoming events still alert when they start. The bot checks on its poll interval, so a start alert can arrive up to one interval late. Event times are shown in each reader's timezone.
 
-Not covered yet: dated banner schedules for Zenless Zone Zero, Honkai Impact 3rd and most other games (see `/banner`), maintenance windows for games other than the five below, and "last day to spend event currency" alerts. Those need a schedule source per game.
+Not covered yet: Zenless Zone Zero and Honkai Impact 3rd (no dated schedule source wired up yet), maintenance windows for games other than the five below, and "last day to spend event currency" alerts. Those need a schedule source per game.
 
 ## Maintenance and banner alerts (Genshin, HSR, ZZZ, HI3, Morimens)
 
@@ -107,7 +108,7 @@ cp .env.example .env   # then edit it
 | `ENABLE_COMMANDS` | no | Default `true`. Enables `/search`, `/ptn`, `/servant`, `/nikke`, `/student`, `/agent`, `/bd2`, `/genshin`, `/hi3`, `/hsr`, `/resonator`, `/arknights`, `/endfield`, `/azurlane`, `/nte`, `/morimens`, `/weapon`, `/tier-list`, `/patch-notes`, `/events` and `/config` (keeps a gateway connection open) |
 | `NIKKE_CHECK` | no | Default `true` |
 | `MORIMENS_CHECK`, `MORIMENS_BUNDLE_ID`, `MORIMENS_STORE_COUNTRY` | no | Default `true`, `com.qookkagames.z1.hk` and `us` |
-| `EVENT_ALERTS`, `EVENT_GAMES` | no | Default `true` and `fgo,arknights,morimens`. Event start and ending-soon alerts, see *Event alerts and `/events`* |
+| `EVENT_ALERTS`, `EVENT_GAMES` | no | Default `true` and `fgo,arknights,morimens,genshin,hsr,wuwa,limbus,endfield,bluearchive,azurlane,nikke`. Event start and ending-soon alerts, see *Event alerts and `/events`* |
 | `NOTICE_ALERTS` | no | Default `true`. Genshin, HSR, ZZZ, HI3 and Morimens maintenance and banner alerts, see *Maintenance and banner alerts* |
 | `NIKKE_API_URL` | no | Default `https://nikke-api.pages.dev` (data source for `/nikke`) |
 | `SCHALEDB_URL` | no | Default `https://schaledb.com` (data source for `/student`) |

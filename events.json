@@ -7,8 +7,54 @@
       "announced": [],
       "warned_end": []
     },
+    "azurlane": {
+      "fetched_at": 1796985169,
+      "pending": false,
+      "events": [],
+      "announced": [],
+      "warned_end": []
+    },
+    "bluearchive": {
+      "fetched_at": 1796985169,
+      "pending": false,
+      "events": [
+        {
+          "id": "Pickup banners@20795-20809",
+          "name": "Pickup banners: Kokoro, Kotone",
+          "start": 1796688000,
+          "end": 1797984000
+        }
+      ],
+      "announced": [
+        "Pickup banners@20795-20809"
+      ],
+      "warned_end": []
+    },
+    "endfield": {
+      "fetched_at": 1796985169,
+      "pending": false,
+      "events": [
+        {
+          "id": "Anvil, Backpack, Plus A Pot o'Honey@20782-20810",
+          "name": "Anvil, Backpack, Plus A Pot o'Honey: Kay, Argent Flow, Si, Perlica",
+          "start": 1795564800,
+          "end": 1798070400
+        },
+        {
+          "id": "To Every Wish Adrift@20782-20803",
+          "name": "To Every Wish Adrift: Gilberta",
+          "start": 1795564800,
+          "end": 1797465600
+        }
+      ],
+      "announced": [
+        "Anvil, Backpack, Plus A Pot o'Honey@20782-20810",
+        "To Every Wish Adrift@20782-20803"
+      ],
+      "warned_end": []
+    },
     "fgo": {
-      "fetched_at": 1796898595,
+      "fetched_at": 1796984338,
       "pending": false,
       "events": [
         {
@@ -30,8 +76,77 @@
       ],
       "warned_end": []
     },
+    "genshin": {
+      "fetched_at": 1796985169,
+      "pending": false,
+      "events": [
+        {
+          "id": "Version 7.2@20781-20802",
+          "name": "Version 7.2: Harmonious Abundance, Ya-hoho! Compendium, Epitome Invocation, Names Forged Beneath Blazing Skies",
+          "start": 1795478400,
+          "end": 1797379200
+        }
+      ],
+      "announced": [
+        "Version 7.2@20781-20802"
+      ],
+      "warned_end": []
+    },
+    "hsr": {
+      "fetched_at": 1796985169,
+      "pending": false,
+      "events": [
+        {
+          "id": "Version 4.7@20768-20809",
+          "name": "Version 4.7: A Comedy of Stars, Brilliant Fixation",
+          "start": 1794355200,
+          "end": 1797984000
+        },
+        {
+          "id": "Version 4.7@20789-20809",
+          "name": "Version 4.7: Indelible Coterie, Coalesced Truths",
+          "start": 1796169600,
+          "end": 1797984000
+        }
+      ],
+      "announced": [
+        "Version 4.7@20768-20809",
+        "Version 4.7@20789-20809"
+      ],
+      "warned_end": []
+    },
+    "limbus": {
+      "fetched_at": 1796985169,
+      "pending": false,
+      "events": [
+        {
+          "id": "Season 8: PUNCTUM@20797-20811",
+          "name": "Season 8: PUNCTUM: Heishou Pack - Si Branch Adept Meursault, Night Drifter of the Drunken Palm Sinclair, Tears of the Tarnished Blood 汚血泣淚 Ishmael",
+          "start": 1796860800,
+          "end": 1798156800
+        },
+        {
+          "id": "Season 2: Reminiscence@20797-20811",
+          "name": "Season 2: Reminiscence: Everlasting Faust, Ardor Blossom Star Faust, Thoracalgia Faust, Telepole Faust, Hex Nail Faust",
+          "start": 1796860800,
+          "end": 1798156800
+        },
+        {
+          "id": "Season 2: Reminiscence@20797-20811",
+          "name": "Season 2: Reminiscence: Heishou Pack - Si Branch Adept Meursault, Night Drifter of the Drunken Palm Sinclair, The Lord of Hongyuan Hong Lu, Drifting Blade of Hongyuan Ryōshū, Family Hierarch Candidate Ishmael, Heishou Pack - You Branch Adept Heathcliff, Heishou Pack - Wu Branch Adept Yi Sang, Heishou Pack - Mao Branch Adept Faust, Heishou Pack - Wei Branch Don Quixote, Heishou Pack - You Branch Sinclair, Heishou Pack - Si Branch Rodion, Heishou Pack - Si Branch Gregor, Heishou Pack - Mao Branch Ryōshū, Heishou Pack - Mao Branch Outis",
+          "start": 1796860800,
+          "end": 1798156800
+        }
+      ],
+      "announced": [
+        "Season 8: PUNCTUM@20797-20811",
+        "Season 2: Reminiscence@20797-20811",
+        "Season 2: Reminiscence@20797-20811"
+      ],
+      "warned_end": []
+    },
     "morimens": {
-      "fetched_at": 1796850961,
+      "fetched_at": 1796984338,
       "pending": false,
       "events": [
         {
@@ -99,6 +214,52 @@
         "Wheel of Destiny Archives: Treasures of Seasons Past@1796000400-1799024400",
         "Academy Events: Term 41@1796000400-1799024400",
         "Anniversary Event: End of the Astral Sea@1796605200-1799024400"
+      ],
+      "warned_end": []
+    },
+    "nikke": {
+      "fetched_at": 1796985169,
+      "pending": false,
+      "events": [
+        {
+          "id": "Special Recruit@0-20810",
+          "name": "Special Recruit: Bready: Santa Stollen, Brid: Silent Track, Diesel: Winter Sweets",
+          "start": 0,
+          "end": 1798070400
+        },
+        {
+          "id": "Special Recruit@0-20817",
+          "name": "Special Recruit: Quiry: Blind Rudolf",
+          "start": 0,
+          "end": 1798675200
+        }
+      ],
+      "announced": [
+        "Special Recruit@0-20810",
+        "Special Recruit@0-20817"
+      ],
+      "warned_end": []
+    },
+    "wuwa": {
+      "fetched_at": 1796985169,
+      "pending": false,
+      "events": [
+        {
+          "id": "Version 3.8@20769-20808",
+          "name": "Version 3.8: Tideforge Reverbs II, Starpath Reverbs II",
+          "start": 1794441600,
+          "end": 1797897600
+        },
+        {
+          "id": "Version 3.8@20790-20808",
+          "name": "Version 3.8: Thousand Futures Mirrored in Snow, Voices on Azure Feathers, Blessings From Dewy Winds, Absolute Pulsation: Azure Oath, Absolute Pulsation: Frostburn, Absolute Pulsation: Firstlight's Herald",
+          "start": 1796256000,
+          "end": 1797897600
+        }
+      ],
+      "announced": [
+        "Version 3.8@20769-20808",
+        "Version 3.8@20790-20808"
       ],
       "warned_end": []
     }

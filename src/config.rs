@@ -1,6 +1,9 @@
 use anyhow::{bail, Context, Result};
 use std::{env, path::PathBuf, time::Duration};
 
+/// Event-alert games when `EVENT_GAMES` isn't set. Every key must be in `events::GAMES`.
+const DEFAULT_EVENT_GAMES: &str = "fgo,arknights,morimens,genshin,hsr,wuwa,limbus,endfield,bluearchive,azurlane,nikke";
+
 /// One game's daily reset: when it happens and what to tell players to do.
 pub struct ResetGame {
     pub name: &'static str,
@@ -147,12 +150,13 @@ impl Config {
         }
         // Games with event alerts. Each key must be one that events.rs can fetch.
         let mut event_games = Vec::new();
-        for g in var("EVENT_GAMES").unwrap_or_else(|| "fgo,arknights,morimens".into()).to_lowercase().split(',').map(str::trim) {
+        for g in var("EVENT_GAMES").unwrap_or_else(|| DEFAULT_EVENT_GAMES.into()).to_lowercase().split(',').map(str::trim) {
             if g.is_empty() {
                 continue;
             }
             if !crate::events::GAMES.iter().any(|(k, _, _)| *k == g) {
-                bail!("unknown game '{g}' in EVENT_GAMES (use fgo,arknights,morimens)");
+                let keys: Vec<&str> = crate::events::GAMES.iter().map(|(k, _, _)| *k).collect();
+                bail!("unknown game '{g}' in EVENT_GAMES (use {})", keys.join(","));
             }
             event_games.push(g.to_string());
         }

@@ -952,21 +952,37 @@ fn keep_latest_version(groups: &mut Vec<Group>) {
     groups.retain(|g| version_number(&g.version) == latest);
 }
 
-/// Builds the reply for `/banner`. `Err` is a plain message for the user.
-pub async fn embed_for(http: &reqwest::Client, key: &str) -> Result<CreateEmbed, String> {
-    let source = GAMES.iter().find(|g| g.key == key).ok_or_else(|| format!("Unknown game `{key}` for `/banner`."))?;
-    let result = match source.layout {
+/// Downloads a game's banner page or feed and parses it. The raw text is returned too, because the
+/// Fandom featured-name lookup reads it again.
+async fn fetch_parsed(http: &reqwest::Client, source: &Source) -> Result<(String, Vec<Group>)> {
+    let html = match source.layout {
         Layout::AtlasFgo | Layout::PrydwenNikke | Layout::AzurLane => fetch_direct(http, source).await,
         Layout::SteamMorimens => async { Ok(http.get(morimens::news_url()).send().await?.error_for_status()?.text().await?) }.await,
         _ => fetch_html(http, source).await,
-    };
+    }?;
+    let parsed = parse_for(source, &html);
+    Ok((html, parsed))
+}
+
+/// Banner periods for `/events`: every period in the wiki list that hasn't ended yet, running or
+/// still to come. Uses the same read as `/banner`, without the featured-name lookup.
+pub async fn periods(http: &reqwest::Client, key: &str) -> Result<Vec<Group>> {
+    let source = GAMES.iter().find(|g| g.key == key).ok_or_else(|| anyhow!("no banner list for '{key}'"))?;
+    let (_, parsed) = fetch_parsed(http, source).await?;
+    let today = now().div_euclid(86_400);
+    Ok(parsed.into_iter().filter(|g| g.end.map_or(true, |e| e >= today)).collect())
+}
+
+/// Builds the reply for `/banner`. `Err` is a plain message for the user.
+pub async fn embed_for(http: &reqwest::Client, key: &str) -> Result<CreateEmbed, String> {
+    let source = GAMES.iter().find(|g| g.key == key).ok_or_else(|| format!("Unknown game `{key}` for `/banner`."))?;
+    let result = fetch_parsed(http, source).await;
     crate::health::record(&format!("Banner list: {}", source.name), &result);
-    let html = result.map_err(|e| {
+    let (html, parsed) = result.map_err(|e| {
         tracing::warn!("banner {key}: {e:#}");
         format!("Couldn't load the {} banner list right now, try again in a moment (╥﹏╥)", source.name)
     })?;
     let today = now().div_euclid(86_400);
-    let parsed = parse_for(source, &html);
     let mut groups: Vec<Group> = parsed
         .into_iter()
         .filter(|g| g.start.map_or(true, |s| s <= today) && g.end.map_or(true, |e| e >= today))
