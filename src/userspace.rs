@@ -215,6 +215,36 @@ impl Space {
         }
     }
 
+    /// Changes an existing comp. Only the parts given change: a new name, new units (replacing all of
+    /// them), a new note, or `clear_note` to drop the note. Errors if there is no comp with that name
+    /// or the new name is already taken.
+    pub fn edit_comp(
+        &mut self,
+        game: &str,
+        name: &str,
+        new_name: Option<&str>,
+        units: Option<Vec<String>>,
+        note: Option<String>,
+        clear_note: bool,
+    ) -> Result<(), String> {
+        validate_game(game)?;
+        let missing = || format!("You have no comp named `{name}` for {}.", validate_game(game).unwrap_or("that game"));
+        let b = self.games.get_mut(game).ok_or_else(missing)?;
+        let old = find_key(&b.comps, name).ok_or_else(missing)?;
+        let current = b.comps[&old].clone();
+        let (new_name, units, note) = check_comp(
+            new_name.unwrap_or(&old),
+            units.unwrap_or(current.units),
+            if clear_note { None } else { note.or(current.note) },
+        )?;
+        if !new_name.eq_ignore_ascii_case(&old) && find_key(&b.comps, &new_name).is_some() {
+            return Err(format!("You already have a comp named `{new_name}` for {game}."));
+        }
+        b.comps.remove(&old);
+        b.comps.insert(new_name, Comp { units, note });
+        Ok(())
+    }
+
     /// Finds a comp by name. With no game, a name used in more than one game is an error,
     /// so the caller can ask for the game.
     pub fn find_comp(&self, name: &str, game: Option<&str>) -> Result<Option<(&'static str, String, Comp)>, String> {
@@ -448,5 +478,31 @@ mod tests {
         assert!(parse_import(br#"{"version":1,"games":{"wuwa":{"characters":["x"]}}}"#).is_err());
         assert!(parse_import(br#"{"version":1,"games":{"genshin":{"comps":{"A":{"units":[]}}}}}"#).is_err());
         assert!(parse_import(br#"{"version":1,"games":{}}"#).is_ok());
+    }
+
+    #[test]
+    fn edit_comp_changes_only_the_given_parts() {
+        let mut s = Space::default();
+        s.save_comp("fgo", "Main", units(&["Mash", "Artoria"]), Some("old note".into())).unwrap();
+        s.save_comp("fgo", "Extra", units(&["Gilgamesh"]), None).unwrap();
+        // Units only: the note is kept.
+        s.edit_comp("fgo", "main", None, Some(units(&["Mash"])), None, false).unwrap();
+        let c = &s.games["fgo"].comps["Main"];
+        assert_eq!(c.units, units(&["Mash"]));
+        assert_eq!(c.note.as_deref(), Some("old note"));
+        // Note only, then clear it.
+        s.edit_comp("fgo", "Main", None, None, Some("new note".into()), false).unwrap();
+        assert_eq!(s.games["fgo"].comps["Main"].note.as_deref(), Some("new note"));
+        s.edit_comp("fgo", "Main", None, None, None, true).unwrap();
+        assert_eq!(s.games["fgo"].comps["Main"].note, None);
+        // Rename keeps the units.
+        s.edit_comp("fgo", "Main", Some("Core"), None, None, false).unwrap();
+        assert!(s.games["fgo"].comps.get("Main").is_none());
+        assert_eq!(s.games["fgo"].comps["Core"].units, units(&["Mash"]));
+        // A rename onto another comp's name, an unknown comp, and empty units are refused.
+        assert!(s.edit_comp("fgo", "Core", Some("extra"), None, None, false).is_err());
+        assert!(s.edit_comp("fgo", "Nope", None, None, None, false).is_err());
+        assert!(s.edit_comp("fgo", "Core", None, Some(vec![]), None, false).is_err());
+        assert_eq!(s.games["fgo"].comps["Core"].units, units(&["Mash"]));
     }
 }

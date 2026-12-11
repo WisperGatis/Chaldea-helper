@@ -3,6 +3,8 @@ use crate::search::{normalize, words_of, Searchable};
 use anyhow::{Context, Result};
 use reqwest::Client;
 use serde_json::Value;
+use std::collections::HashMap;
+use tracing::warn;
 
 const API: &str = "https://api.atlasacademy.io";
 
@@ -10,12 +12,30 @@ const API: &str = "https://api.atlasacademy.io";
 /// `name_norm`) are precomputed once at load time so each keystroke stays cheap.
 pub struct ServantEntry {
     pub collection_no: u32,
+    /// Unique across the list: a name shared with another servant is suffixed (see `disambiguate`).
     pub name: String,
     pub class: String,
     pub rarity: u8,
+    /// True when `name` was changed to tell it apart from another servant with the same name.
+    pub clash: bool,
+    /// Japanese name, kept so the title can show it next to a clashing English name.
+    pub original: String,
     haystack: String, // normalized name + class + original name
     words: Vec<String>, // normalized words of name/class/original, for prefix matching
     name_norm: String,
+}
+
+impl ServantEntry {
+    fn new(collection_no: u32, name: String, class: String, original: String, rarity: u8) -> Self {
+        Self {
+            collection_no,
+            words: words_of(&format!("{name} {class} {original}")),
+            haystack: normalize(&format!("{name} {class} {original}")),
+            name_norm: normalize(&name),
+            name, class, original, rarity,
+            clash: false,
+        }
+    }
 }
 
 /// Capitalizes the first letter ("saber" -> "Saber"). Empty input gives an empty string.
@@ -46,6 +66,11 @@ pub async fn fetch_list(http: &Client) -> Result<Vec<ServantEntry>> {
         .get(format!("{API}/export/JP/basic_servant_lang_en.json"))
         .send().await?.error_for_status()?
         .json().await.context("servant list was not JSON")?;
+    // NA names are optional: without them, clashing names fall back to the class suffix.
+    let na_names = fetch_na_names(http).await.unwrap_or_else(|e| {
+        warn!("NA servant names unavailable, using class suffixes only: {e:#}");
+        HashMap::new()
+    });
     let mut out = Vec::new();
     for s in v {
         let no = s["collectionNo"].as_u64().unwrap_or(0) as u32;
@@ -56,16 +81,59 @@ pub async fn fetch_list(http: &Client) -> Result<Vec<ServantEntry>> {
         let name = english_name(s["name"].as_str().unwrap_or("?")).to_string();
         let original = s["originalName"].as_str().unwrap_or("").to_string();
         let class = title_case(s["className"].as_str().unwrap_or("?"));
-        out.push(ServantEntry {
-            collection_no: no,
-            words: words_of(&format!("{name} {class} {original}")),
-            haystack: normalize(&format!("{name} {class} {original}")),
-            name_norm: normalize(&name),
-            name, class,
-            rarity: s["rarity"].as_u64().unwrap_or(0) as u8,
-        });
+        let rarity = s["rarity"].as_u64().unwrap_or(0) as u8;
+        out.push(ServantEntry::new(no, name, class, original, rarity));
     }
+    disambiguate(&mut out, &na_names);
     Ok(out)
+}
+
+/// Collection number -> NA English name, for servants NA has. Used only to tell clashing names apart.
+async fn fetch_na_names(http: &Client) -> Result<HashMap<u32, String>> {
+    let v: Vec<Value> = http
+        .get(format!("{API}/export/NA/basic_servant.json"))
+        .send().await?.error_for_status()?
+        .json().await.context("NA servant list was not JSON")?;
+    Ok(v.iter()
+        .filter_map(|s| {
+            let no = s["collectionNo"].as_u64().filter(|&n| n != 0)? as u32;
+            Some((no, s["name"].as_str()?.to_string()))
+        })
+        .collect())
+}
+
+/// Atlas reuses English names across different servants (Ereshkigal Lancer and Space Ereshkigal,
+/// Ibuki-Douji Saber and Berserker). Every entry that shares a name gets a new one: the NA name when
+/// it differs from the shared one, otherwise the name plus the class in brackets.
+fn disambiguate(list: &mut [ServantEntry], na_names: &HashMap<u32, String>) {
+    let mut count: HashMap<String, usize> = HashMap::new();
+    for s in list.iter() {
+        *count.entry(normalize(&s.name)).or_default() += 1;
+    }
+    for s in list.iter_mut() {
+        if count[&normalize(&s.name)] < 2 {
+            continue;
+        }
+        let na = na_names.get(&s.collection_no).filter(|n| normalize(n) != normalize(&s.name));
+        let name = match na {
+            Some(n) => n.clone(),
+            None => format!("{} ({})", s.name, class_label(&s.class)),
+        };
+        *s = ServantEntry::new(s.collection_no, name, s.class.clone(), s.original.clone(), s.rarity);
+        s.clash = true;
+    }
+}
+
+/// Splits the camel-cased class name for display: "BeastEresh" -> "Beast Eresh".
+fn class_label(class: &str) -> String {
+    let mut out = String::new();
+    for c in class.chars() {
+        if c.is_uppercase() && !out.is_empty() {
+            out.push(' ');
+        }
+        out.push(c);
+    }
+    out
 }
 
 impl Searchable for ServantEntry {
@@ -201,6 +269,33 @@ mod tests {
     fn english_name_translates_only_known_names() {
         assert_eq!(english_name("ダイダロス"), "Daedalus");
         assert_eq!(english_name("Mash Kyrielight"), "Mash Kyrielight");
+    }
+
+    #[test]
+    fn clashing_names_become_unique() {
+        let mut list = vec![
+            ServantEntry::new(196, "Ereshkigal".into(), "Lancer".into(), "エレシュキガル".into(), 5),
+            ServantEntry::new(417, "Ereshkigal".into(), "BeastEresh".into(), "エレシュキガル".into(), 5),
+            ServantEntry::new(299, "Ibuki-Douji".into(), "Saber".into(), "伊吹童子".into(), 5),
+            ServantEntry::new(355, "Ibuki-Douji".into(), "Berserker".into(), "伊吹童子".into(), 5),
+            ServantEntry::new(1, "Mash Kyrielight".into(), "Shielder".into(), "マシュ".into(), 4),
+        ];
+        // NA has a suffixed name for 355 only; 299 and 417 have the plain name on NA.
+        let na: HashMap<u32, String> = [(355, "Ibuki-Douji (Berserker)"), (299, "Ibuki-Douji"), (417, "Ereshkigal")]
+            .into_iter().map(|(n, s)| (n, s.to_string())).collect();
+        disambiguate(&mut list, &na);
+        let names: Vec<_> = list.iter().map(|s| (s.collection_no, s.name.as_str(), s.clash)).collect();
+        assert_eq!(names, vec![
+            (196, "Ereshkigal (Lancer)", true),
+            (417, "Ereshkigal (Beast Eresh)", true),
+            (299, "Ibuki-Douji (Saber)", true),
+            (355, "Ibuki-Douji (Berserker)", true),
+            (1, "Mash Kyrielight", false),
+        ]);
+        // Typing the class narrows to the right one, and the search fields follow the new name.
+        let hit = crate::search::search(&list, "ereshkigal beast", 5);
+        assert_eq!(hit.len(), 1);
+        assert_eq!(hit[0].collection_no, 417);
     }
 
     // Network test: cargo test -- --ignored --nocapture

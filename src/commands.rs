@@ -1,4 +1,4 @@
-//! Slash commands (gateway): /search (all games), /servant, /nikke, /student, /agent, /bd2, /genshin, /hi3, /hsr, /resonator, /arknights, /endfield, /azurlane, /nte, /limbus, /morimens, /r1999, /pgr, /uma, /gfl2, /e7, /gbf, /weapon, /tier-list, /patch-notes, /events, /banner, /status and the userspace commands /space, /box, /comp, /comp-save and /comp-delete.
+//! Slash commands (gateway): /search (all games), /servant, /nikke, /student, /agent, /bd2, /genshin, /hi3, /hsr, /resonator, /arknights, /endfield, /azurlane, /nte, /limbus, /morimens, /r1999, /pgr, /uma, /gfl2, /e7, /gbf, /weapon, /tier-list, /patch-notes, /events, /banner, /status and the userspace commands /space, /box, /comp, /comp-save, /comp-edit and /comp-delete.
 use crate::arknights::{ArknightsEntry, ArknightsView};
 use crate::atlas::{self, Ability, ServantEntry, ServantView};
 use crate::azurlane::{AzurLaneIndex, EquipView, ShipView};
@@ -218,6 +218,29 @@ fn comp_embed(owner: &str, game: &str, name: &str, comp: &crate::userspace::Comp
         .description(crate::patchnotes::truncate(&desc, 3800))
         .colour(0x5865F2)
         .footer(CreateEmbedFooter::new(game))
+}
+
+/// `/comp` with no name: the comp names saved for one game, or for every game when none is given.
+fn comp_list_text(owner: &str, space: &crate::userspace::Space, game: Option<&str>) -> String {
+    let mut lines = Vec::new();
+    for (key, label) in crate::userspace::GAMES {
+        if game.is_some_and(|g| g != key) {
+            continue;
+        }
+        let Some(b) = space.games.get(key) else { continue };
+        if b.comps.is_empty() {
+            continue;
+        }
+        let names: Vec<&str> = b.comps.keys().map(String::as_str).collect();
+        lines.push(format!("**{label}** ({}): {}", names.len(), names.join(", ")));
+    }
+    if lines.is_empty() {
+        return match game {
+            Some(g) => format!("{owner} has no comps for {} yet. Save one with `/comp-save`.", crate::userspace::validate_game(g).unwrap_or("that game")),
+            None => format!("{owner} has no comps yet. Save one with `/comp-save`."),
+        };
+    }
+    format!("**{owner}'s comps**\n{}\n\nShow one with `/comp name:<name>`.", lines.join("\n"))
 }
 
 /// `/box show`: the characters and comps for one game.
@@ -663,8 +686,8 @@ impl EventHandler for Handler {
             )
             .add_option(CreateCommandOption::new(CommandOptionType::SubCommand, "show", "Show your box for a game").add_sub_option(userspace_game_option(true)));
         let comp_cmd = CreateCommand::new("comp")
-            .description("Show a comp (team) by name, to share it with the channel")
-            .add_option(CreateCommandOption::new(CommandOptionType::String, "name", "Comp name, suggested from the owner's comps").required(true).set_autocomplete(true))
+            .description("Show a comp (team) by name, or list your comps when no name is given")
+            .add_option(CreateCommandOption::new(CommandOptionType::String, "name", "Comp name, suggested from the owner's comps. Leave empty to list them").required(false).set_autocomplete(true))
             .add_option(userspace_game_option(false))
             .add_option(CreateCommandOption::new(CommandOptionType::User, "user", "Whose comp (default: yours)").required(false));
         let comp_save_cmd = CreateCommand::new("comp-save")
@@ -677,6 +700,14 @@ impl EventHandler for Handler {
             .description("Delete one of your comps")
             .add_option(userspace_game_option(true))
             .add_option(CreateCommandOption::new(CommandOptionType::String, "name", "Comp name, suggested from your comps").required(true).set_autocomplete(true));
+        let comp_edit_cmd = CreateCommand::new("comp-edit")
+            .description("Edit one of your comps: rename it, or change its units or note")
+            .add_option(userspace_game_option(true))
+            .add_option(CreateCommandOption::new(CommandOptionType::String, "name", "Comp to edit, suggested from your comps").required(true).set_autocomplete(true))
+            .add_option(CreateCommandOption::new(CommandOptionType::String, "new_name", "New name").required(false))
+            .add_option(CreateCommandOption::new(CommandOptionType::String, "units", "New units, separated by commas. Replaces all of the units").required(false).set_autocomplete(true))
+            .add_option(CreateCommandOption::new(CommandOptionType::String, "note", "New note").required(false))
+            .add_option(CreateCommandOption::new(CommandOptionType::Boolean, "clear_note", "Set to true to remove the note").required(false));
         let status_cmd = CreateCommand::new("status")
             .description("Health of the bot's data sources: last success and recent failures");
         let banner_cmd = CreateCommand::new("banner")
@@ -716,7 +747,7 @@ impl EventHandler for Handler {
                 cmd, nikke_cmd, student_cmd, agent_cmd, bd2_cmd, genshin_cmd, hi3_cmd, hsr_cmd, resonator_cmd,
                 arknights_cmd, endfield_cmd, azurlane_cmd, nte_cmd, limbus_cmd, r1999_cmd, ptn_cmd, pgr_cmd,
                 uma_cmd, gfl2_cmd, e7_cmd, gbf_cmd, morimens_cmd, weapon_cmd, search_cmd, tierlist_cmd, patch_cmd, config_cmd, redeem_cmd,
-                events_cmd, banner_cmd, status_cmd, space_cmd, box_cmd, comp_cmd, comp_save_cmd, comp_delete_cmd,
+                events_cmd, banner_cmd, status_cmd, space_cmd, box_cmd, comp_cmd, comp_save_cmd, comp_delete_cmd, comp_edit_cmd,
             ],
         )
         .await
@@ -783,6 +814,9 @@ impl EventHandler for Handler {
                     "box" => self.box_name_choices(ac.user.id.get(), &ac.data.options, &q),
                     "comp-save" => self.comp_units_choices(&ac.data.options, &q),
                     "comp-delete" => self.comp_name_choices(ac.user.id.get(), ac_str(&ac.data.options, "game").as_deref(), &q),
+                    // `/comp-edit` has two suggested fields: the comp to edit, and the units to set.
+                    "comp-edit" if ac.data.autocomplete().is_some_and(|a| a.name == "units") => self.comp_units_choices(&ac.data.options, &q),
+                    "comp-edit" => self.comp_name_choices(ac.user.id.get(), ac_str(&ac.data.options, "game").as_deref(), &q),
                     "comp" => {
                         // The comp's owner is the `user` option if it's set, otherwise the caller.
                         let owner = ac
@@ -823,7 +857,7 @@ impl EventHandler for Handler {
                 }
             }
             // Userspace commands. `/comp` replies publicly so a shared comp is visible; the rest are private.
-            Interaction::Command(cmd) if matches!(cmd.data.name.as_str(), "space" | "box" | "comp" | "comp-save" | "comp-delete") => {
+            Interaction::Command(cmd) if matches!(cmd.data.name.as_str(), "space" | "box" | "comp" | "comp-save" | "comp-delete" | "comp-edit") => {
                 let defer = CreateInteractionResponseMessage::new().ephemeral(cmd.data.name != "comp");
                 if cmd.create_response(&ctx.http, CreateInteractionResponse::Defer(defer)).await.is_err() {
                     return;
@@ -1029,14 +1063,14 @@ impl Handler {
         Ok(out)
     }
 
-    /// The reply for `/space`, `/box`, `/comp`, `/comp-save` and `/comp-delete`.
+    /// The reply for `/space`, `/box`, `/comp`, `/comp-save`, `/comp-edit` and `/comp-delete`.
     async fn userspace_reply(&self, cmd: &CommandInteraction) -> EditInteractionResponse {
         use crate::userspace::{self, Space};
         let me = cmd.user.id.get();
         let options = cmd.data.options();
         match cmd.data.name.as_str() {
             "comp" => {
-                let name = str_opt(&options, "name").unwrap_or("");
+                let name = str_opt(&options, "name").unwrap_or("").trim();
                 let game = str_opt(&options, "game");
                 let owner = options
                     .iter()
@@ -1046,9 +1080,12 @@ impl Handler {
                     })
                     .unwrap_or_else(|| cmd.user.clone());
                 let space = self.spaces.read().unwrap().get(owner.id.get());
+                let owner_name = owner.global_name.clone().unwrap_or_else(|| owner.name.clone());
+                if name.is_empty() {
+                    return say(comp_list_text(&owner_name, &space, game));
+                }
                 match space.find_comp(name, game) {
                     Ok(Some((label, comp_name, comp))) => {
-                        let owner_name = owner.global_name.clone().unwrap_or_else(|| owner.name.clone());
                         EditInteractionResponse::new().embed(comp_embed(&owner_name, label, &comp_name, &comp))
                     }
                     Ok(None) => say(format!("{} has no comp named `{name}`.", owner.global_name.as_deref().unwrap_or(&owner.name))),
@@ -1063,6 +1100,20 @@ impl Handler {
                 let label = userspace::validate_game(game).unwrap_or("Unknown game");
                 match self.spaces_update(me, |s| s.save_comp(game, &name, units, note)).await {
                     Ok(Ok(replaced)) => say(format!("Saved `{name}` for {label}{}.", if replaced { " (replaced the old one)" } else { "" })),
+                    Ok(Err(msg)) | Err(msg) => say(msg),
+                }
+            }
+            "comp-edit" => {
+                let game = str_opt(&options, "game").unwrap_or("");
+                let name = str_opt(&options, "name").unwrap_or("").trim().to_string();
+                let new_name = str_opt(&options, "new_name").map(str::trim).filter(|s| !s.is_empty()).map(String::from);
+                let units = str_opt(&options, "units").map(userspace::parse_units);
+                let note = str_opt(&options, "note").map(String::from);
+                let clear_note = options.iter().any(|o| o.name == "clear_note" && matches!(o.value, ResolvedValue::Boolean(true)));
+                let label = userspace::validate_game(game).unwrap_or("Unknown game");
+                let shown = new_name.clone().unwrap_or_else(|| name.clone());
+                match self.spaces_update(me, |s| s.edit_comp(game, &name, new_name.as_deref(), units, note, clear_note)).await {
+                    Ok(Ok(())) => say(format!("Updated `{shown}` for {label}.")),
                     Ok(Err(msg)) | Err(msg) => say(msg),
                 }
             }
@@ -2510,7 +2561,7 @@ impl Handler {
         };
 
         // Prefer official English (NA); fall back to JP with text generated from game data.
-        let (view, official) = match atlas::fetch_nice(&self.http, "NA", no).await {
+        let (mut view, official) = match atlas::fetch_nice(&self.http, "NA", no).await {
             Ok(Some(v)) => (atlas::view(&v, "NA"), true),
             _ => match atlas::fetch_nice(&self.http, "JP", no).await {
                 Ok(Some(v)) => (atlas::view(&v, "JP"), false),
@@ -2521,6 +2572,12 @@ impl Handler {
                 }
             },
         };
+        // Same name as the list shows, so the title matches the dropdown when names clash.
+        // NA's `originalName` is English on NA, so the Japanese name comes from the list.
+        if let Some(e) = self.servants.read().unwrap().iter().find(|e| e.collection_no == no && e.clash) {
+            view.name = e.name.clone();
+            view.original = e.original.clone();
+        }
 
         let note = if official {
             "Official English text (NA server)"
@@ -3991,6 +4048,21 @@ fn gbf_weapon_embeds(v: &GbfWeaponView) -> Vec<CreateEmbed> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn comp_list_names_comps_per_game_and_filters() {
+        let mut space = crate::userspace::Space::default();
+        for (game, name) in [("fgo", "Main"), ("fgo", "Extra"), ("genshin", "Dps")] {
+            space.save_comp(game, name, vec!["Mash".into()], None).unwrap();
+        }
+        let all = comp_list_text("Alice", &space, None);
+        assert!(all.contains("**Fate/Grand Order** (2): Extra, Main"), "{all}");
+        assert!(all.contains("**Genshin Impact** (1): Dps"), "{all}");
+        let fgo = comp_list_text("Alice", &space, Some("fgo"));
+        assert!(fgo.contains("Main") && !fgo.contains("Dps"), "{fgo}");
+        let none = comp_list_text("Alice", &space, Some("hsr"));
+        assert!(none.contains("no comps for"), "{none}");
+    }
 
     #[test]
     fn budget_lengths_preserves_short_and_caps_total() {
