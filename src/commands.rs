@@ -240,7 +240,63 @@ fn comp_list_text(owner: &str, space: &crate::userspace::Space, game: Option<&st
             None => format!("{owner} has no comps yet. Save one with `/comp-save`."),
         };
     }
-    format!("**{owner}'s comps**\n{}\n\nShow one with `/comp name:<name>`.", lines.join("\n"))
+    format!("**{owner}'s comps**\n{}\n\nPick one from the menu below to show it.", lines.join("\n"))
+}
+
+/// Discord allows 25 options in one select menu, so a longer list is shown a page at a time.
+const COMP_MENU_PAGE: usize = 25;
+
+/// Every comp the owner has, as (game key, game label, name): games in `userspace::GAMES` order, names sorted.
+/// `game` narrows the list to one game.
+fn comp_entries(space: &crate::userspace::Space, game: Option<&str>) -> Vec<(&'static str, &'static str, String)> {
+    let mut out = Vec::new();
+    for (key, label) in crate::userspace::GAMES {
+        if game.is_some_and(|g| g != key) {
+            continue;
+        }
+        let Some(b) = space.games.get(key) else { continue };
+        let mut names: Vec<&String> = b.comps.keys().collect();
+        names.sort_by_key(|n| n.to_lowercase());
+        out.extend(names.into_iter().map(|n| (key, label, n.clone())));
+    }
+    out
+}
+
+/// The comp menu under `/comp`: a select menu with one page of comps, and Previous and Next buttons when there
+/// is more than one page. The custom ids carry the owner, the game filter (`all` for none) and the page, so a
+/// click can rebuild the view without stored state. `entries` must not be empty.
+fn comp_menu_rows(owner: u64, game: Option<&str>, page: usize, entries: &[(&str, &str, String)]) -> Vec<CreateActionRow> {
+    let scope = game.unwrap_or("all");
+    let pages = entries.len().div_ceil(COMP_MENU_PAGE).max(1);
+    let page = page.min(pages - 1);
+    let start = page * COMP_MENU_PAGE;
+    let end = (start + COMP_MENU_PAGE).min(entries.len());
+    let options: Vec<CreateSelectMenuOption> = entries[start..end]
+        .iter()
+        .map(|(key, label, name)| {
+            let shown = display_name(key, name);
+            // With every game listed, the game label tells apart comps that share a name.
+            let text = if game.is_some() { shown.to_string() } else { format!("{shown} — {label}") };
+            CreateSelectMenuOption::new(text.chars().take(100).collect::<String>(), format!("{key}|{name}"))
+        })
+        .collect();
+    let mut rows = vec![CreateActionRow::SelectMenu(
+        CreateSelectMenu::new(format!("comp:pick:{owner}:{scope}:{page}"), CreateSelectMenuKind::String { options })
+            .placeholder("Pick a comp to show"),
+    )];
+    if pages > 1 {
+        rows.push(CreateActionRow::Buttons(vec![
+            CreateButton::new(format!("comp:page:{owner}:{scope}:{}", page.saturating_sub(1)))
+                .label("◀ Previous")
+                .style(ButtonStyle::Secondary)
+                .disabled(page == 0),
+            CreateButton::new(format!("comp:page:{owner}:{scope}:{}", page + 1))
+                .label("Next ▶")
+                .style(ButtonStyle::Secondary)
+                .disabled(page + 1 >= pages),
+        ]));
+    }
+    rows
 }
 
 /// `/box show`: the characters and comps for one game.
@@ -315,6 +371,8 @@ pub struct Handler {
     pub gbf_api: String,
     /// The event cache written by the poller (`events.json`). `/events` reads it.
     pub events_path: PathBuf,
+    pub watches: Arc<tokio::sync::Mutex<crate::watch::Store>>,
+    pub watches_path: PathBuf,
 }
 
 #[async_trait]
@@ -655,6 +713,35 @@ impl EventHandler for Handler {
         let events_cmd = CreateCommand::new("events")
             .description("Events and banner periods running right now, by game")
             .add_option(events_game);
+        let mut watch_game =
+            CreateCommandOption::new(CommandOptionType::String, "game", "Game to watch")
+                .required(true);
+        for (key, label, _) in crate::events::GAMES {
+            watch_game = watch_game.add_string_choice(label, key);
+        }
+        let watch_cmd = CreateCommand::new("watch")
+            .description("Get private reminders for a game's scheduled events")
+            .add_option(
+                CreateCommandOption::new(
+                    CommandOptionType::SubCommand,
+                    "add",
+                    "Watch a game's event starts and endings",
+                )
+                .add_sub_option(watch_game.clone()),
+            )
+            .add_option(
+                CreateCommandOption::new(
+                    CommandOptionType::SubCommand,
+                    "remove",
+                    "Stop watching a game",
+                )
+                .add_sub_option(watch_game),
+            )
+            .add_option(CreateCommandOption::new(
+                CommandOptionType::SubCommand,
+                "list",
+                "Show your watched games",
+            ));
         let mut banner_game = CreateCommandOption::new(CommandOptionType::String, "game", "Game").required(true);
         for (key, name) in crate::banners::choices() {
             banner_game = banner_game.add_string_choice(name, key);
@@ -747,7 +834,7 @@ impl EventHandler for Handler {
                 cmd, nikke_cmd, student_cmd, agent_cmd, bd2_cmd, genshin_cmd, hi3_cmd, hsr_cmd, resonator_cmd,
                 arknights_cmd, endfield_cmd, azurlane_cmd, nte_cmd, limbus_cmd, r1999_cmd, ptn_cmd, pgr_cmd,
                 uma_cmd, gfl2_cmd, e7_cmd, gbf_cmd, morimens_cmd, weapon_cmd, search_cmd, tierlist_cmd, patch_cmd, config_cmd, redeem_cmd,
-                events_cmd, banner_cmd, status_cmd, space_cmd, box_cmd, comp_cmd, comp_save_cmd, comp_delete_cmd, comp_edit_cmd,
+                events_cmd, watch_cmd, banner_cmd, status_cmd, space_cmd, box_cmd, comp_cmd, comp_save_cmd, comp_delete_cmd, comp_edit_cmd,
             ],
         )
         .await
@@ -867,6 +954,10 @@ impl EventHandler for Handler {
                     warn!("userspace reply failed: {e:#}");
                 }
             }
+            // Clicks on the `/comp` menu: a pick shows that comp, Previous and Next change the page.
+            Interaction::Component(click) if click.data.custom_id.starts_with("comp:") => {
+                self.comp_menu_click(&ctx, &click).await;
+            }
             // /status only reads the in-memory health registry, so it replies at once without deferring.
             Interaction::Command(cmd) if cmd.data.name == "status" => {
                 let reply = CreateInteractionResponseMessage::new().embed(crate::health::embed()).allowed_mentions(no_pings());
@@ -905,6 +996,53 @@ impl EventHandler for Handler {
                 let embed = crate::events::live_embed(&cache, crate::events::now(), game.as_deref());
                 if let Err(e) = cmd.edit_response(&ctx.http, EditInteractionResponse::new().embed(embed).allowed_mentions(no_pings())).await {
                     warn!("events reply failed: {e:#}");
+                }
+            }
+            Interaction::Command(cmd) if cmd.data.name == "watch" => {
+                let defer = CreateInteractionResponseMessage::new().ephemeral(true);
+                if cmd
+                    .create_response(&ctx.http, CreateInteractionResponse::Defer(defer))
+                    .await
+                    .is_err()
+                {
+                    return;
+                }
+                let opts = cmd.data.options();
+                let sub = opts.first().map(|o| o.name).unwrap_or("");
+                let game = opts.first().and_then(|o| match &o.value {
+                    ResolvedValue::SubCommand(children) => str_opt(children, "game"),
+                    _ => None,
+                });
+                let mut watches = self.watches.lock().await;
+                let message = match sub {
+                    "add" => {
+                        let cache = crate::events::EventCache::read(&self.events_path).await;
+                        watches.add(
+                            cmd.user.id.get(),
+                            game.unwrap_or(""),
+                            &cache,
+                            crate::events::now(),
+                        )
+                    }
+                    "remove" => watches.remove(cmd.user.id.get(), game.unwrap_or("")),
+                    "list" => watches.list(cmd.user.id.get()),
+                    _ => "Unknown watch action.".into(),
+                };
+                if sub != "list" {
+                    if let Err(e) = watches.save(&self.watches_path).await {
+                        warn!("could not save watch state: {e:#}");
+                    }
+                }
+                if let Err(e) = cmd
+                    .edit_response(
+                        &ctx.http,
+                        EditInteractionResponse::new()
+                            .content(message)
+                            .allowed_mentions(no_pings()),
+                    )
+                    .await
+                {
+                    warn!("watch reply failed: {e:#}");
                 }
             }
             // /config replies privately (ephemeral) and needs no deferral, since it doesn't do any network work.
@@ -1063,6 +1201,44 @@ impl Handler {
         Ok(out)
     }
 
+    /// A click on the `/comp` menu. Picking a comp replaces the message with its embed. Previous and Next
+    /// change the page of the list. The menu stays on the message either way.
+    async fn comp_menu_click(&self, ctx: &Context, click: &ComponentInteraction) {
+        // Custom ids are `comp:<pick|page>:<owner>:<game|all>:<page>`.
+        let parts: Vec<&str> = click.data.custom_id.split(':').collect();
+        let ["comp", action, owner, scope, page] = parts.as_slice() else { return };
+        let (Ok(owner), Ok(page)) = (owner.parse::<u64>(), page.parse::<usize>()) else { return };
+        let game = (*scope != "all").then_some(*scope);
+        let space = self.spaces.read().unwrap().get(owner);
+        let entries = comp_entries(&space, game);
+        let owner_name = match ctx.http.get_user(UserId::new(owner)).await {
+            Ok(u) => u.global_name.unwrap_or(u.name),
+            Err(_) => format!("User {owner}"),
+        };
+        let rows = if entries.is_empty() { Vec::new() } else { comp_menu_rows(owner, game, page, &entries) };
+        let mut msg = CreateInteractionResponseMessage::new().components(rows).embeds(Vec::new());
+        if *action == "pick" {
+            let picked = match &click.data.kind {
+                ComponentInteractionDataKind::StringSelect { values } => values.first().and_then(|v| v.split_once('|')),
+                _ => None,
+            };
+            let found = picked.and_then(|(key, name)| {
+                let label = crate::userspace::GAMES.iter().find(|(k, _)| *k == key)?.1;
+                let comp = space.games.get(key)?.comps.get(name)?;
+                Some(comp_embed(&owner_name, label, name, comp))
+            });
+            msg = match found {
+                Some(embed) => msg.content("").embeds(vec![embed]),
+                None => msg.content("That comp is no longer saved."),
+            };
+        } else {
+            msg = msg.content(crate::patchnotes::truncate(&comp_list_text(&owner_name, &space, game), 1900));
+        }
+        if let Err(e) = click.create_response(&ctx.http, CreateInteractionResponse::UpdateMessage(msg)).await {
+            warn!("comp menu update failed: {e:#}");
+        }
+    }
+
     /// The reply for `/space`, `/box`, `/comp`, `/comp-save`, `/comp-edit` and `/comp-delete`.
     async fn userspace_reply(&self, cmd: &CommandInteraction) -> EditInteractionResponse {
         use crate::userspace::{self, Space};
@@ -1082,7 +1258,14 @@ impl Handler {
                 let space = self.spaces.read().unwrap().get(owner.id.get());
                 let owner_name = owner.global_name.clone().unwrap_or_else(|| owner.name.clone());
                 if name.is_empty() {
-                    return say(comp_list_text(&owner_name, &space, game));
+                    let text = comp_list_text(&owner_name, &space, game);
+                    let entries = comp_entries(&space, game);
+                    if entries.is_empty() {
+                        return say(text);
+                    }
+                    return EditInteractionResponse::new()
+                        .content(crate::patchnotes::truncate(&text, 1900))
+                        .components(comp_menu_rows(owner.id.get(), game, 0, &entries));
                 }
                 match space.find_comp(name, game) {
                     Ok(Some((label, comp_name, comp))) => {
@@ -4062,6 +4245,21 @@ mod tests {
         assert!(fgo.contains("Main") && !fgo.contains("Dps"), "{fgo}");
         let none = comp_list_text("Alice", &space, Some("hsr"));
         assert!(none.contains("no comps for"), "{none}");
+    }
+
+    #[test]
+    fn comp_entries_filters_by_game_and_sorts_names() {
+        let mut space = crate::userspace::Space::default();
+        for i in (0..30).rev() {
+            space.save_comp("fgo", &format!("Team {i:02}"), vec!["Mash".into()], None).unwrap();
+        }
+        space.save_comp("genshin", "Dps", vec!["Mash".into()], None).unwrap();
+        assert_eq!(comp_entries(&space, None).len(), 31);
+        let fgo = comp_entries(&space, Some("fgo"));
+        assert_eq!(fgo.len(), 30);
+        assert_eq!(fgo[0].2, "Team 00");
+        assert_eq!(fgo[29].2, "Team 29");
+        assert!(comp_entries(&space, Some("hsr")).is_empty());
     }
 
     #[test]

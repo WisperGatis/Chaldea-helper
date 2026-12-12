@@ -35,6 +35,7 @@ mod state;
 mod tierlist;
 mod umamusume;
 mod userspace;
+mod watch;
 mod wuwa;
 mod zzz;
 
@@ -65,12 +66,13 @@ async fn main() -> Result<()> {
     // Per-server settings from /config, shared by the alert senders and the command handler.
     let guilds = Arc::new(RwLock::new(guilds::Store::load(cfg.state_path.with_file_name("guilds.json")).await));
     let dest = Arc::new(notify::Dest::new(&cfg, guilds.clone()));
+    let watches = Arc::new(tokio::sync::Mutex::new(watch::Store::load(&cfg.state_path.with_file_name("watches.json")).await));
     // NIKKE redeem codes: remembered in codes.json so each code is announced once.
     let codes = Arc::new(RwLock::new(codes::CodeStore::load(cfg.state_path.with_file_name("codes.json")).await));
     if cfg.nikke_codes {
         tokio::spawn(codes::run(cfg.clone(), http.clone(), dest.clone(), codes.clone()));
     }
-    let poller = tokio::spawn(poll_loop(cfg.clone(), http.clone(), dest.clone()));
+    let poller = tokio::spawn(poll_loop(cfg.clone(), http.clone(), dest.clone(), watches.clone()));
     let resets = tokio::spawn(reset::run(cfg.clone(), dest));
 
     // The /slash-command bot only runs when ENABLE_COMMANDS is on. Each game gets its own
@@ -166,6 +168,8 @@ async fn main() -> Result<()> {
             gbf,
             gbf_api: cfg.gbf_api.clone(),
             events_path: cfg.state_path.with_file_name("events.json"),
+            watches,
+            watches_path: cfg.state_path.with_file_name("watches.json"),
         };
         // GUILDS only: slash commands and autocomplete need no intent, and guild join/leave events
         // (to clean up a server's settings) need GUILDS. It is not a privileged intent.
@@ -551,15 +555,15 @@ async fn refresh_gbf(http: reqwest::Client, base: String, out: Arc<RwLock<gbf::G
 
 /// Runs the update poller. If it fails at startup it logs and exits,
 /// but the bot and the reset reminders keep running.
-async fn poll_loop(cfg: Arc<Config>, http: reqwest::Client, dest: Arc<notify::Dest>) {
-    if let Err(e) = poll_inner(&cfg, &http, &dest).await {
+async fn poll_loop(cfg: Arc<Config>, http: reqwest::Client, dest: Arc<notify::Dest>, watches: Arc<tokio::sync::Mutex<watch::Store>>) {
+    if let Err(e) = poll_inner(&cfg, &http, &dest, watches).await {
         error!("poller stopped: {e:#}");
     }
 }
 
 /// The update-check loop. Every `interval` it checks each enabled source, compares the
 /// version against `state.json`, and posts an embed when a version has changed.
-async fn poll_inner(cfg: &Config, http: &reqwest::Client, dest: &notify::Dest) -> Result<()> {
+async fn poll_inner(cfg: &Config, http: &reqwest::Client, dest: &notify::Dest, watches: Arc<tokio::sync::Mutex<watch::Store>>) -> Result<()> {
     // Last-seen versions. A missing file is fine: the first run just records baselines.
     let mut state = State::load(&cfg.state_path).await;
     // The event cache sits next to state.json. The FGO-only file from before is read once, on upgrade.
@@ -620,6 +624,7 @@ async fn poll_inner(cfg: &Config, http: &reqwest::Client, dest: &notify::Dest) -
         });
         if cfg.event_alerts {
             events::tick(http, dest, &cfg, &mut events, &events_path, atlas_moved).await;
+            watches.lock().await.tick(&serenity::http::Http::new(&cfg.token), &events, events::now(), &cfg.state_path.with_file_name("watches.json")).await;
         }
         if cfg.notice_alerts {
             notices::tick(http, dest, &mut notices, &notices_path).await;

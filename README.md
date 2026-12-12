@@ -22,6 +22,10 @@ Each server can choose where its alerts go and which games it follows, without t
 
 Settings are saved in `guilds.json`, next to `state.json`. The bot needs permission to send messages and embeds in the chosen channel. To ping a role that isn't set to "allow anyone to @mention", the bot also needs the "Mention @everyone, @here and All Roles" permission in that channel. Alerts still depend on the bot's own switches: a game that is turned off in `.env` (for example `NIKKE_CHECK=false` or `RESET_GAMES` without `nikke`) won't be sent to any server.
 
+## `/watch` — personal event reminders
+
+Use **`/watch add <game>`** to receive a private DM when a scheduled event or banner period starts and 24 hours before it ends. **`/watch list`** shows your subscriptions; **`/watch remove <game>`** stops one. All replies are private. The bot must be able to DM you, and reminders arrive on its next polling tick. Games are the same 11 covered by `/events`; some games' entries are banner or version windows rather than every in-game event. Existing events are baselined when you subscribe, so you only receive reminders for later starts and endings. Subscriptions are saved in `watches.json` next to `state.json` and require event alerts to be enabled.
+
 ## `/redeem-code`
 Lists NIKKE redeem codes first seen by the bot in the last 7 days. If there are none, it lists the codes still active. The code list comes from the public BlablaLink feed through `nikke-api.pages.dev`, and the feed doesn't say what each code gives. Codes the bot finds are saved in `codes.json`, so each one is announced once. There is no FGO JP code source yet.
 
@@ -273,7 +277,7 @@ Games: Genshin Impact, Honkai: Star Rail, Zenless Zone Zero, Honkai Impact 3rd, 
 
 - **`/box add|remove|show <game>`** — manage the characters you own. `add` takes several names separated by commas and tells you which were added, which were already there and which were refused. It suggests names from the game's list as you type (Genshin, HSR, ZZZ, HI3, NIKKE, FGO and Morimens) and `remove` suggests from your own box. A typed name that isn't on the list is still accepted.
 - **`/comp-save <game> <name> <units> [note]`** — save a comp of up to 6 units, separated by commas. Unit names are suggested from the game's list as you type each one, and earlier names are kept. Saving a comp with the same name replaces it.
-- **`/comp [name] [game] [user]`** — show a comp. Names are suggested from the owner's comps. With no name, it lists the comp names saved for that game (or for every game). Each unit name links to its Prydwen page (NIKKE) or its Fandom wiki page (other games). Links are built from the name, so a misspelled name leads to a missing page. It replies publicly, so you can share it in the channel. If the name exists in more than one game, add `game`.
+- **`/comp [name] [game] [user]`** — show a comp. Names are suggested from the owner's comps. With no name, it lists the comps saved for that game (or for every game) as a menu: pick one to show it. Longer lists page through 25 at a time with Previous and Next. Each unit name links to its Prydwen page (NIKKE) or its Fandom wiki page (other games). Links are built from the name, so a misspelled name leads to a missing page. It replies publicly, so you can share it in the channel. If the name exists in more than one game, add `game`.
 - **`/comp-edit <game> <name> [new_name] [units] [note] [clear_note]`** — change one of your comps. Only the fields you fill in change: `units` replaces all the units, `note` replaces the note, and `clear_note` set to true removes it. Names are suggested from your comps for that game.
 - **`/comp-delete <game> <name>`** — delete one of your comps. Names are suggested from your comps for that game.
 - **`/space show`** — a summary of your userspace.
