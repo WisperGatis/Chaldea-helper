@@ -9,13 +9,14 @@ It watches these every *X* hours:
 
 3. **NIKKE (global/NA)**: store version and release notes from Apple's public lookup API (on by default).
 4. **Morimens**: store version and release notes from the same API, US store (on by default).
+5. **Silver Palace**: store version and release notes from the same API, US store (on by default; `SILVER_PALACE_CHECK=false` to turn off).
 
 When a version changes, the bot posts an embed in your channel (optionally pinging a role). The first run only records a baseline, so there is no spam on startup. Last-seen versions are kept in `state.json`, so restarts are safe.
 
 ## `/config` — per-server settings (Manage Server required)
 Each server can choose where its alerts go and which games it follows, without touching the bot's `.env`.
 - **`/config channel [channel]`** — send this server's alerts to a channel (defaults to the current one)
-- **`/config track <game>`** — start alerts for `FGO JP`, `NIKKE`, `Arknights`, `Genshin`, `HSR`, `ZZZ`, `HI3`, `Morimens`, `Wuthering Waves`, `Limbus Company`, `Arknights: Endfield`, `Blue Archive` or `Azur Lane` (updates, events, notices/banners and resets where the game has them)
+- **`/config track <game>`** — start alerts for `FGO JP`, `NIKKE`, `Arknights`, `Genshin`, `HSR`, `ZZZ`, `HI3`, `Morimens`, `Silver Palace`, `Neverness to Everness`, `Reverse: 1999`, `Punishing: Gray Raven`, `Umamusume`, `Girls' Frontline 2`, `Path to Nowhere`, `Epic Seven`, `Brown Dust 2`, `Granblue Fantasy`, `Wuthering Waves`, `Limbus Company`, `Arknights: Endfield`, `Blue Archive` or `Azur Lane` (updates, events, notices/banners and resets where the game has them)
 - **`/config untrack <game>`** — stop alerts for a game
 - **`/config ping [role]`** — mention a role in this server's alerts (leave the role empty to clear)
 - **`/config show`** — show the alert channel, ping role and tracked games
@@ -112,6 +113,8 @@ cp .env.example .env   # then edit it
 | `ENABLE_COMMANDS` | no | Default `true`. Enables `/search`, `/ptn`, `/servant`, `/nikke`, `/student`, `/agent`, `/bd2`, `/genshin`, `/hi3`, `/hsr`, `/resonator`, `/arknights`, `/endfield`, `/azurlane`, `/nte`, `/morimens`, `/weapon`, `/tier-list`, `/patch-notes`, `/events` and `/config` (keeps a gateway connection open) |
 | `NIKKE_CHECK` | no | Default `true` |
 | `MORIMENS_CHECK`, `MORIMENS_BUNDLE_ID`, `MORIMENS_STORE_COUNTRY` | no | Default `true`, `com.qookkagames.z1.hk` and `us` |
+| `SILVER_PALACE_CHECK`, `SILVER_PALACE_BUNDLE_ID`, `SILVER_PALACE_STORE_COUNTRY` | no | Default `true`, `com.elementagames.silverpalace.apple` and `us` |
+| `NTE_`, `R1999_`, `PGR_`, `UMA_`, `GFL2_`, `PTN_`, `E7_`, `BD2_`, `GBF_` + `CHECK`, `BUNDLE_ID`, `STORE_COUNTRY` | no | Version alerts from the App Store for each game. `CHECK` defaults to `true`. Defaults: `com.hottagames.nte`, `com.bluepoch.m.en.reverse1999.ios`, `com.kurogame.punishing.grayraven.en`, `com.cygames.umamusume`, `com.Sunborn.SnqxExilium.Glo`, `com.zy.wqmt.global`, `com.stove.epic7.ios`, `com.neowizgames.game.browndust2ios`, `jp.co.cygames.gbf` (store `us`, except GBF `jp`) |
 | `EVENT_ALERTS`, `EVENT_GAMES` | no | Default `true` and `fgo,arknights,morimens,genshin,hsr,wuwa,limbus,endfield,bluearchive,azurlane,nikke`. Event start and ending-soon alerts, see *Event alerts and `/events`* |
 | `NOTICE_ALERTS` | no | Default `true`. Genshin, HSR, ZZZ, HI3 and Morimens maintenance and banner alerts, see *Maintenance and banner alerts* |
 | `NIKKE_API_URL` | no | Default `https://nikke-api.pages.dev` (data source for `/nikke`) |

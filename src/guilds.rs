@@ -22,7 +22,7 @@ pub async fn set_aside(path: &Path) {
 
 /// Games a server can follow: (key used in commands and saved JSON, label used in alerts).
 /// Labels must match the `game` / `name` values sent by sources.rs, config.rs and events.rs.
-pub const GAMES: [(&str, &str); 13] = [
+pub const GAMES: [(&str, &str); 23] = [
     ("fgo", "FGO JP"),
     ("nikke", "NIKKE"),
     ("arknights", "Arknights"),
@@ -31,11 +31,21 @@ pub const GAMES: [(&str, &str); 13] = [
     ("zzz", "Zenless Zone Zero"),
     ("hi3", "Honkai Impact 3rd"),
     ("morimens", "Morimens"),
+    ("silverpalace", "Silver Palace"),
     ("wuwa", "Wuthering Waves"),
     ("limbus", "Limbus Company"),
     ("endfield", "Arknights: Endfield"),
     ("bluearchive", "Blue Archive"),
     ("azurlane", "Azur Lane"),
+    ("nte", "Neverness to Everness"),
+    ("r1999", "Reverse: 1999"),
+    ("pgr", "Punishing: Gray Raven"),
+    ("uma", "Umamusume"),
+    ("gfl2", "Girls' Frontline 2"),
+    ("ptn", "Path to Nowhere"),
+    ("e7", "Epic Seven"),
+    ("bd2", "Brown Dust 2"),
+    ("gbf", "Granblue Fantasy"),
 ];
 
 pub fn label_for_key(key: &str) -> Option<&'static str> {

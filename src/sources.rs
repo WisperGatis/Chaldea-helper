@@ -29,7 +29,7 @@ pub fn client() -> Result<Client> {
 
 /// Apple's public lookup API: current store version + release notes.
 /// `bundle_id` identifies the app; `country` picks which regional App Store to ask.
-async fn app_store(
+pub async fn app_store(
     http: &Client,
     game: &'static str,
     source: &'static str,
@@ -100,6 +100,11 @@ pub async fn morimens_store(http: &Client, bundle_id: &str, country: &str) -> Re
     app_store(http, "Morimens", "Morimens (App Store)", bundle_id, country).await
 }
 
+/// Official Silver Palace App Store listing (Elementa Games) via Apple's public lookup API.
+pub async fn silver_palace_store(http: &Client, bundle_id: &str, country: &str) -> Result<Observation> {
+    app_store(http, "Silver Palace", "Silver Palace (App Store)", bundle_id, country).await
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -137,6 +142,14 @@ mod tests {
     #[ignore] // network: cargo test -- --ignored --nocapture
     async fn live_morimens_store() {
         let o = super::morimens_store(&super::client().unwrap(), "com.qookkagames.z1.hk", "us").await.unwrap();
+        println!("{} {} {:?}", o.source, o.version, o.link);
+        assert!(!o.version.is_empty());
+    }
+
+    #[tokio::test]
+    #[ignore] // network: cargo test -- --ignored --nocapture
+    async fn live_silver_palace_store() {
+        let o = super::silver_palace_store(&super::client().unwrap(), "com.elementagames.silverpalace.apple", "us").await.unwrap();
         println!("{} {} {:?}", o.source, o.version, o.link);
         assert!(!o.version.is_empty());
     }

@@ -23,6 +23,30 @@ fn hhmm(name: &str, default: &str) -> Result<u64> {
     Ok(h * 3600 + m * 60)
 }
 
+/// One game watched through its App Store listing (version changes only).
+/// Env vars are `<env>_CHECK`, `<env>_BUNDLE_ID` and `<env>_STORE_COUNTRY`.
+pub struct StoreWatch {
+    pub check: bool,
+    pub game: &'static str,
+    pub source: &'static str,
+    pub bundle_id: String,
+    pub country: String,
+}
+
+/// App Store games beyond the original ones: (env prefix, alert label, state key, default bundle id, default country).
+/// Labels must match the `GAMES` labels in guilds.rs.
+const STORE_WATCHES: [(&str, &str, &str, &str, &str); 9] = [
+    ("NTE", "Neverness to Everness", "Neverness to Everness (App Store)", "com.hottagames.nte", "us"),
+    ("R1999", "Reverse: 1999", "Reverse: 1999 (App Store)", "com.bluepoch.m.en.reverse1999.ios", "us"),
+    ("PGR", "Punishing: Gray Raven", "Punishing: Gray Raven (App Store)", "com.kurogame.punishing.grayraven.en", "us"),
+    ("UMA", "Umamusume", "Umamusume: Pretty Derby (App Store)", "com.cygames.umamusume", "us"),
+    ("GFL2", "Girls' Frontline 2", "Girls' Frontline 2 (App Store)", "com.Sunborn.SnqxExilium.Glo", "us"),
+    ("PTN", "Path to Nowhere", "Path to Nowhere (App Store)", "com.zy.wqmt.global", "us"),
+    ("E7", "Epic Seven", "Epic Seven (App Store)", "com.stove.epic7.ios", "us"),
+    ("BD2", "Brown Dust 2", "Brown Dust 2 (App Store)", "com.neowizgames.game.browndust2ios", "us"),
+    ("GBF", "Granblue Fantasy", "Granblue Fantasy (App Store JP)", "jp.co.cygames.gbf", "jp"),
+];
+
 /// Every setting the bot needs, read once at startup. Fields are grouped roughly as:
 /// NIKKE/update checks, then one `*_api` base URL per game for /commands, then Discord
 /// destinations, then reset reminders and misc.
@@ -54,6 +78,10 @@ pub struct Config {
     pub morimens_check: bool,
     pub morimens_bundle_id: String,
     pub morimens_country: String,
+    pub silver_palace_check: bool,
+    pub silver_palace_bundle_id: String,
+    pub silver_palace_country: String,
+    pub store_watches: Vec<StoreWatch>,
     pub nikke_country: String,
     pub reset_games: Vec<ResetGame>,
     pub reset_warn_minutes: u64,
@@ -125,8 +153,20 @@ impl Config {
         let nikke_check = var("NIKKE_CHECK").map(|v| v != "false" && v != "0").unwrap_or(true);
         let morimens_check = var("MORIMENS_CHECK").map(|v| v != "false" && v != "0").unwrap_or(true);
         // Refuse to start with nothing to watch, since the poller would do nothing useful.
-        if !fgo_check && !atlas_check && !nikke_check && !morimens_check {
-            bail!("Nothing to watch: set FGO_CHECK=true, ATLAS_CHECK=true, NIKKE_CHECK=true or MORIMENS_CHECK=true");
+        let silver_palace_check = var("SILVER_PALACE_CHECK").map(|v| v != "false" && v != "0").unwrap_or(true);
+        let store_watches: Vec<StoreWatch> = STORE_WATCHES
+            .iter()
+            .map(|&(env, game, source, bundle, country)| StoreWatch {
+                check: var(&format!("{env}_CHECK")).map(|v| v != "false" && v != "0").unwrap_or(true),
+                game,
+                source,
+                bundle_id: var(&format!("{env}_BUNDLE_ID")).unwrap_or_else(|| bundle.into()),
+                country: var(&format!("{env}_STORE_COUNTRY")).unwrap_or_else(|| country.into()),
+            })
+            .collect();
+        let any_store = store_watches.iter().any(|w| w.check);
+        if !fgo_check && !atlas_check && !nikke_check && !morimens_check && !silver_palace_check && !any_store {
+            bail!("Nothing to watch: set FGO_CHECK=true, ATLAS_CHECK=true, NIKKE_CHECK=true, MORIMENS_CHECK=true, SILVER_PALACE_CHECK=true or one of the store games' *_CHECK=true");
         }
         // Build the list of daily-reset games. Each one's time can be moved with its own env var.
         let mut reset_games = Vec::new();
@@ -183,6 +223,10 @@ impl Config {
             morimens_check,
             morimens_bundle_id: var("MORIMENS_BUNDLE_ID").unwrap_or_else(|| "com.qookkagames.z1.hk".into()),
             morimens_country: var("MORIMENS_STORE_COUNTRY").unwrap_or_else(|| "us".into()),
+            silver_palace_check,
+            silver_palace_bundle_id: var("SILVER_PALACE_BUNDLE_ID").unwrap_or_else(|| "com.elementagames.silverpalace.apple".into()),
+            silver_palace_country: var("SILVER_PALACE_STORE_COUNTRY").unwrap_or_else(|| "us".into()),
+            store_watches,
             nikke_codes: var("NIKKE_CODES").map(|v| v != "false" && v != "0").unwrap_or(true),
             nikke_api: var("NIKKE_API_URL").unwrap_or_else(|| "https://nikke-api.pages.dev".into()).trim_end_matches('/').to_string(),
             schaledb_url: var("SCHALEDB_URL").unwrap_or_else(|| "https://schaledb.com".into()).trim_end_matches('/').to_string(),

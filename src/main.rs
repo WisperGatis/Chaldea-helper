@@ -618,6 +618,24 @@ async fn poll_inner(cfg: &Config, http: &reqwest::Client, dest: &notify::Dest, w
             }
         }
 
+        if cfg.silver_palace_check {
+            let result = sources::silver_palace_store(http, &cfg.silver_palace_bundle_id, &cfg.silver_palace_country).await;
+            health::record("Silver Palace App Store", &result);
+            match result {
+                Ok(o) => seen.push(o),
+                Err(e) => warn!("silver palace check failed: {e:#}"),
+            }
+        }
+
+        for w in cfg.store_watches.iter().filter(|w| w.check) {
+            let result = sources::app_store(http, w.game, w.source, &w.bundle_id, &w.country).await;
+            health::record(&format!("{} App Store", w.game), &result);
+            match result {
+                Ok(o) => seen.push(o),
+                Err(e) => warn!("{} check failed: {e:#}", w.game),
+            }
+        }
+
         // A new Atlas JP version means the game was patched, so event data may have changed.
         let atlas_moved = seen.iter().any(|o| {
             o.source == sources::ATLAS_JP_SOURCE && state.0.get(o.source).map(String::as_str) != Some(o.version.as_str())

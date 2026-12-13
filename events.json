@@ -54,7 +54,7 @@
       "warned_end": []
     },
     "fgo": {
-      "fetched_at": 1797085411,
+      "fetched_at": 1797170157,
       "pending": false,
       "events": [
         {
@@ -74,7 +74,9 @@
         "80630",
         "80652"
       ],
-      "warned_end": []
+      "warned_end": [
+        "80652"
+      ]
     },
     "genshin": {
       "fetched_at": 1797085411,
