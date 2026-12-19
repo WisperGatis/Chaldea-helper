@@ -1,4 +1,4 @@
-//! Slash commands (gateway): /search (all games), /servant, /nikke, /student, /agent, /bd2, /genshin, /hi3, /hsr, /resonator, /arknights, /endfield, /azurlane, /nte, /limbus, /morimens, /r1999, /pgr, /uma, /gfl2, /e7, /gbf, /weapon, /tier-list, /patch-notes, /events, /banner, /status and the userspace commands /space, /box, /comp, /comp-save, /comp-edit and /comp-delete.
+//! Slash commands (gateway): /search (all games), /servant, /nikke, /student, /agent, /bd2, /genshin, /hi3, /hsr, /resonator, /arknights, /endfield, /azurlane, /nte, /limbus, /morimens, /r1999, /pgr, /uma, /gfl2, /e7, /gbf, /weapon, /tier-list, /patch-notes, /revenue, /silver-palace, /events, /banner, /status and the userspace commands /space, /box, /comp, /comp-save, /comp-edit and /comp-delete.
 use crate::arknights::{ArknightsEntry, ArknightsView};
 use crate::atlas::{self, Ability, ServantEntry, ServantView};
 use crate::azurlane::{AzurLaneIndex, EquipView, ShipView};
@@ -328,6 +328,9 @@ fn space_summary(space: &crate::userspace::Space) -> String {
 
 pub struct Handler {
     pub http: reqwest::Client,
+    /// Silver Palace App Store bundle id and country, for `/silver-palace`.
+    pub silver_palace_bundle_id: String,
+    pub silver_palace_country: String,
     /// Per-server `/config` settings (alert channel and tracked games).
     pub guilds: Arc<RwLock<guilds::Store>>,
     /// Each user's userspace: their box and comps (`/space`, `/box`, `/comp`).
@@ -704,6 +707,14 @@ impl EventHandler for Handler {
         let patch_cmd = CreateCommand::new("patch-notes")
             .description("Latest official patch notes / update announcement for a game")
             .add_option(patch_game);
+        let revenue_game = CreateCommandOption::new(CommandOptionType::String, "game", "Game to show details for, start typing to search (empty = top 20)")
+            .required(false)
+            .set_autocomplete(true);
+        let revenue_cmd = CreateCommand::new("revenue")
+            .description("Top mobile gacha revenue for the latest month, or one game's history")
+            .add_option(revenue_game);
+        let silver_cmd = CreateCommand::new("silver-palace")
+            .description("Silver Palace App Store rating, review counts, price and current version");
         let redeem_cmd = CreateCommand::new("redeem-code")
             .description("List NIKKE redeem codes added in the last 7 days");
         let mut events_game = CreateCommandOption::new(CommandOptionType::String, "game", "Only show this game").required(false);
@@ -833,7 +844,7 @@ impl EventHandler for Handler {
             vec![
                 cmd, nikke_cmd, student_cmd, agent_cmd, bd2_cmd, genshin_cmd, hi3_cmd, hsr_cmd, resonator_cmd,
                 arknights_cmd, endfield_cmd, azurlane_cmd, nte_cmd, limbus_cmd, r1999_cmd, ptn_cmd, pgr_cmd,
-                uma_cmd, gfl2_cmd, e7_cmd, gbf_cmd, morimens_cmd, weapon_cmd, search_cmd, tierlist_cmd, patch_cmd, config_cmd, redeem_cmd,
+                uma_cmd, gfl2_cmd, e7_cmd, gbf_cmd, morimens_cmd, weapon_cmd, search_cmd, tierlist_cmd, patch_cmd, revenue_cmd, silver_cmd, config_cmd, redeem_cmd,
                 events_cmd, watch_cmd, banner_cmd, status_cmd, space_cmd, box_cmd, comp_cmd, comp_save_cmd, comp_delete_cmd, comp_edit_cmd,
             ],
         )
@@ -888,6 +899,7 @@ impl EventHandler for Handler {
                     // `/search` looks across every list. Its values are "key|value" (see `search_all`).
                     "search" => self.cross_game_choices(&q),
                     "gbf" => self.gbf_char_choices(&q).await,
+                    "revenue" => crate::revenue::autocomplete(&q),
                     "weapon" => {
                         // The subcommand the user picked decides which list to search.
                         let sub = ac.data.options.first().map(|o| o.name.as_str()).unwrap_or("");
@@ -1053,7 +1065,7 @@ impl EventHandler for Handler {
                     warn!("config reply failed: {e:#}");
                 }
             }
-            Interaction::Command(cmd) if matches!(cmd.data.name.as_str(), "servant" | "nikke" | "student" | "agent" | "bd2" | "genshin" | "hi3" | "hsr" | "resonator" | "arknights" | "endfield" | "azurlane" | "nte" | "limbus" | "r1999" | "ptn" | "pgr" | "uma" | "gfl2" | "e7" | "gbf" | "morimens" | "weapon" | "search" | "tier-list" | "patch-notes") => {
+            Interaction::Command(cmd) if matches!(cmd.data.name.as_str(), "servant" | "nikke" | "student" | "agent" | "bd2" | "genshin" | "hi3" | "hsr" | "resonator" | "arknights" | "endfield" | "azurlane" | "nte" | "limbus" | "r1999" | "ptn" | "pgr" | "uma" | "gfl2" | "e7" | "gbf" | "morimens" | "weapon" | "search" | "tier-list" | "patch-notes" | "revenue" | "silver-palace") => {
                 // Pull out the subcommand name (only `/weapon` uses one) and the text the user typed.
                 let resolved = cmd.data.options();
                 let (subcmd, arg) = match resolved.first() {
@@ -1091,6 +1103,8 @@ impl EventHandler for Handler {
                 };
                 let res = match cmd.data.name.as_str() {
                     "patch-notes" => crate::patchnotes::embed_for(&self.http, &arg).await.map(|e| vec![e]),
+                    "revenue" => crate::revenue::embed_for(&self.http, &arg).await,
+                    "silver-palace" => crate::silverpalace::embed_for(&self.http, &self.silver_palace_bundle_id, &self.silver_palace_country).await.map(|e| vec![e]),
                     "tier-list" => match tierlist::embed_for(&arg) {
                         Some(e) => Ok(vec![e]),
                         None => Err(format!("Unknown game `{arg}` for `/tier-list`.")),

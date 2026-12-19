@@ -27,6 +27,8 @@ mod patchnotes;
 mod nte;
 mod pgr;
 mod ptn;
+mod revenue;
+mod silverpalace;
 mod r1999;
 mod reset;
 mod search;
@@ -123,12 +125,15 @@ async fn main() -> Result<()> {
         tokio::spawn(refresh_gbf(http.clone(), cfg.gbf_api.clone(), gbf.clone()));
         let morimens = Arc::new(RwLock::new(morimens::Index::default()));
         tokio::spawn(refresh_morimens(http.clone(), morimens.clone()));
+        tokio::spawn(refresh_revenue(http.clone()));
         // Hand every index and per-game API base URL to the command handler. The handler
         // holds these for its whole lifetime, so it can answer /commands without refetching.
         // Per-user userspace (`/space`, `/box`, `/comp`), saved as userspace.json next to state.json.
         let spaces = Arc::new(RwLock::new(userspace::Store::load(cfg.state_path.with_file_name("userspace.json")).await));
         let handler = commands::Handler {
             http: http.clone(),
+            silver_palace_bundle_id: cfg.silver_palace_bundle_id.clone(),
+            silver_palace_country: cfg.silver_palace_country.clone(),
             guilds,
             spaces: spaces.clone(),
             codes,
@@ -216,6 +221,20 @@ async fn refresh_servants(http: reqwest::Client, out: Arc<RwLock<Vec<atlas::Serv
             }
             Err(e) => {
                 warn!("servant list load failed: {e:#}");
+                Duration::from_secs(600)
+            }
+        };
+        tokio::time::sleep(wait).await;
+    }
+}
+
+/// Gacha revenue table for `/revenue`. Fetched every 6h; the command reads the cached copy.
+async fn refresh_revenue(http: reqwest::Client) {
+    loop {
+        let wait = match revenue::refresh(&http).await {
+            Ok(()) => Duration::from_secs(6 * 3600),
+            Err(e) => {
+                warn!("revenue table load failed: {e:#}");
                 Duration::from_secs(600)
             }
         };

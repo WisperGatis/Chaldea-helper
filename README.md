@@ -110,7 +110,7 @@ cp .env.example .env   # then edit it
 | `FGO_BUNDLE_ID`, `FGO_STORE_COUNTRY` | no | Default `com.aniplex.fategrandorder` and `jp` |
 | `CHECK_INTERVAL_HOURS` | no | Default `3` (decimals OK) |
 | `ATLAS_CHECK` | no | Default `true` |
-| `ENABLE_COMMANDS` | no | Default `true`. Enables `/search`, `/ptn`, `/servant`, `/nikke`, `/student`, `/agent`, `/bd2`, `/genshin`, `/hi3`, `/hsr`, `/resonator`, `/arknights`, `/endfield`, `/azurlane`, `/nte`, `/morimens`, `/weapon`, `/tier-list`, `/patch-notes`, `/events` and `/config` (keeps a gateway connection open) |
+| `ENABLE_COMMANDS` | no | Default `true`. Enables `/search`, `/ptn`, `/servant`, `/nikke`, `/student`, `/agent`, `/bd2`, `/genshin`, `/hi3`, `/hsr`, `/resonator`, `/arknights`, `/endfield`, `/azurlane`, `/nte`, `/morimens`, `/weapon`, `/tier-list`, `/patch-notes`, `/revenue`, `/events` and `/config` (keeps a gateway connection open) |
 | `NIKKE_CHECK` | no | Default `true` |
 | `MORIMENS_CHECK`, `MORIMENS_BUNDLE_ID`, `MORIMENS_STORE_COUNTRY` | no | Default `true`, `com.qookkagames.z1.hk` and `us` |
 | `SILVER_PALACE_CHECK`, `SILVER_PALACE_BUNDLE_ID`, `SILVER_PALACE_STORE_COUNTRY` | no | Default `true`, `com.elementagames.silverpalace.apple` and `us` |
@@ -251,6 +251,15 @@ Weapon, Light Cone, W-Engine, Arc, E.G.O, Psychube, Artifact, Support Card and E
 - `/weapon e7 <name>` — Epic Seven Artifacts (class restriction, max Lv.30 stats & max-level effect)
 - `/weapon gbf <name>` — Granblue Fantasy Weapons (element, weapon type, max stats & weapon skills)
 - `/weapon morimens <name>` — Morimens Wheels of Destiny (rarity, Realm, attribute, Awakener and effect)
+
+## `/revenue [game]`
+
+Monthly mobile gacha revenue from the public table at [eog.gg/revenue](https://eog.gg/revenue/) (mobile estimates, rounded, third-party, not official).
+
+- `/revenue` with no game: the top 20 for the latest month, with change from the month before.
+- `/revenue <game>`: that game's rank, publisher, latest revenue, change, previous month, peak and up to 17 months of history. Start typing for suggestions, or part of a name works too.
+
+The table is fetched every 6 hours, so the numbers can lag the site by up to that long.
 
 ## `/patch-notes <game>`
 

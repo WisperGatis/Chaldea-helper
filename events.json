@@ -1,21 +1,46 @@
 {
   "games": {
     "arknights": {
-      "fetched_at": 1797085411,
+      "fetched_at": 1797699394,
       "pending": false,
-      "events": [],
-      "announced": [],
+      "events": [
+        {
+          "id": "act21mini",
+          "name": "Bolívar Diagnosed",
+          "start": 1797508800,
+          "end": 1798109999
+        },
+        {
+          "id": "act9switch",
+          "name": "Friendship Sign-In Event",
+          "start": 1797508800,
+          "end": 1798369199
+        }
+      ],
+      "announced": [
+        "act21mini",
+        "act9switch"
+      ],
       "warned_end": []
     },
     "azurlane": {
-      "fetched_at": 1797085411,
+      "fetched_at": 1797699394,
       "pending": false,
-      "events": [],
-      "announced": [],
+      "events": [
+        {
+          "id": "To You, My Hero@0-20825",
+          "name": "To You, My Hero: Normandie, Georges Leygues, Clemenceau META, Cassard",
+          "start": 0,
+          "end": 1799366400
+        }
+      ],
+      "announced": [
+        "To You, My Hero@0-20825"
+      ],
       "warned_end": []
     },
     "bluearchive": {
-      "fetched_at": 1797085411,
+      "fetched_at": 1797699394,
       "pending": false,
       "events": [
         {
@@ -31,7 +56,7 @@
       "warned_end": []
     },
     "endfield": {
-      "fetched_at": 1797085411,
+      "fetched_at": 1797699394,
       "pending": false,
       "events": [
         {
@@ -41,61 +66,52 @@
           "end": 1798070400
         },
         {
-          "id": "To Every Wish Adrift@20782-20803",
-          "name": "To Every Wish Adrift: Gilberta",
-          "start": 1795564800,
-          "end": 1797465600
+          "id": "Precious Scarlet@20803-20825",
+          "name": "Precious Scarlet: Rossi, Chen Qianyu",
+          "start": 1797379200,
+          "end": 1799366400
         }
       ],
       "announced": [
         "Anvil, Backpack, Plus A Pot o'Honey@20782-20810",
-        "To Every Wish Adrift@20782-20803"
+        "Precious Scarlet@20803-20825"
       ],
       "warned_end": []
     },
     "fgo": {
-      "fetched_at": 1797170157,
+      "fetched_at": 1797699394,
       "pending": false,
       "events": [
         {
-          "id": "80630",
-          "name": "全世界1億DL突破キャンペーン",
-          "start": 1794052800,
-          "end": 1797260399
-        },
-        {
-          "id": "80652",
-          "name": "復刻:「謎特異点Ⅰ ベーカー街からの脱出 開催記念クエスト」＆『「謎特異点Ⅱ ピラミッドからの脱出」開催記念クエスト』",
-          "start": 1796634000,
-          "end": 1797220799
+          "id": "80646",
+          "name": "清麗の夜は仄かな淡雪のようで",
+          "start": 1797498000,
+          "end": 1798689599
         }
       ],
       "announced": [
-        "80630",
-        "80652"
+        "80646"
       ],
-      "warned_end": [
-        "80652"
-      ]
+      "warned_end": []
     },
     "genshin": {
-      "fetched_at": 1797085411,
+      "fetched_at": 1797699394,
       "pending": false,
       "events": [
         {
-          "id": "Version 7.2@20781-20802",
-          "name": "Version 7.2: Harmonious Abundance, Ya-hoho! Compendium, Epitome Invocation, Names Forged Beneath Blazing Skies",
-          "start": 1795478400,
-          "end": 1797379200
+          "id": "Version 7.3@20803-20823",
+          "name": "Version 7.3: Darkest Night Turns to Dawn, In the Pale Star's Service, Epitome Invocation",
+          "start": 1797379200,
+          "end": 1799193600
         }
       ],
       "announced": [
-        "Version 7.2@20781-20802"
+        "Version 7.3@20803-20823"
       ],
       "warned_end": []
     },
     "hsr": {
-      "fetched_at": 1797085411,
+      "fetched_at": 1797699394,
       "pending": false,
       "events": [
         {
@@ -118,7 +134,7 @@
       "warned_end": []
     },
     "limbus": {
-      "fetched_at": 1797085411,
+      "fetched_at": 1797699394,
       "pending": false,
       "events": [
         {
@@ -148,7 +164,7 @@
       "warned_end": []
     },
     "morimens": {
-      "fetched_at": 1797085411,
+      "fetched_at": 1797699394,
       "pending": false,
       "events": [
         {
@@ -220,7 +236,7 @@
       "warned_end": []
     },
     "nikke": {
-      "fetched_at": 1797085411,
+      "fetched_at": 1797699394,
       "pending": false,
       "events": [
         {
@@ -243,7 +259,7 @@
       "warned_end": []
     },
     "wuwa": {
-      "fetched_at": 1797085411,
+      "fetched_at": 1797699394,
       "pending": false,
       "events": [
         {
