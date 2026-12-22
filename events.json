@@ -1,7 +1,7 @@
 {
   "games": {
     "arknights": {
-      "fetched_at": 1797699394,
+      "fetched_at": 1797861429,
       "pending": false,
       "events": [
         {
@@ -24,7 +24,7 @@
       "warned_end": []
     },
     "azurlane": {
-      "fetched_at": 1797699394,
+      "fetched_at": 1797861429,
       "pending": false,
       "events": [
         {
@@ -40,7 +40,7 @@
       "warned_end": []
     },
     "bluearchive": {
-      "fetched_at": 1797699394,
+      "fetched_at": 1797861429,
       "pending": false,
       "events": [
         {
@@ -56,7 +56,7 @@
       "warned_end": []
     },
     "endfield": {
-      "fetched_at": 1797699394,
+      "fetched_at": 1797861429,
       "pending": false,
       "events": [
         {
@@ -79,7 +79,7 @@
       "warned_end": []
     },
     "fgo": {
-      "fetched_at": 1797699394,
+      "fetched_at": 1797861429,
       "pending": false,
       "events": [
         {
@@ -95,7 +95,7 @@
       "warned_end": []
     },
     "genshin": {
-      "fetched_at": 1797699394,
+      "fetched_at": 1797861429,
       "pending": false,
       "events": [
         {
@@ -111,7 +111,7 @@
       "warned_end": []
     },
     "hsr": {
-      "fetched_at": 1797699394,
+      "fetched_at": 1797861429,
       "pending": false,
       "events": [
         {
@@ -134,7 +134,7 @@
       "warned_end": []
     },
     "limbus": {
-      "fetched_at": 1797699394,
+      "fetched_at": 1797861429,
       "pending": false,
       "events": [
         {
@@ -164,7 +164,7 @@
       "warned_end": []
     },
     "morimens": {
-      "fetched_at": 1797699394,
+      "fetched_at": 1797861429,
       "pending": false,
       "events": [
         {
@@ -236,7 +236,7 @@
       "warned_end": []
     },
     "nikke": {
-      "fetched_at": 1797699394,
+      "fetched_at": 1797861429,
       "pending": false,
       "events": [
         {
@@ -259,7 +259,7 @@
       "warned_end": []
     },
     "wuwa": {
-      "fetched_at": 1797699394,
+      "fetched_at": 1797861429,
       "pending": false,
       "events": [
         {
@@ -267,19 +267,14 @@
           "name": "Version 3.8: Tideforge Reverbs II, Starpath Reverbs II",
           "start": 1794441600,
           "end": 1797897600
-        },
-        {
-          "id": "Version 3.8@20790-20808",
-          "name": "Version 3.8: Thousand Futures Mirrored in Snow, Voices on Azure Feathers, Blessings From Dewy Winds, Absolute Pulsation: Azure Oath, Absolute Pulsation: Frostburn, Absolute Pulsation: Firstlight's Herald",
-          "start": 1796256000,
-          "end": 1797897600
         }
       ],
       "announced": [
-        "Version 3.8@20769-20808",
-        "Version 3.8@20790-20808"
+        "Version 3.8@20769-20808"
       ],
-      "warned_end": []
+      "warned_end": [
+        "Version 3.8@20769-20808"
+      ]
     }
   }
 }
