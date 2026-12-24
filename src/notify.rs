@@ -3,11 +3,25 @@ use crate::{config::Config, guilds::Store};
 use anyhow::Result;
 use serenity::{
     builder::{CreateEmbed, CreateMessage},
-    http::Http,
+    http::{Http, HttpError},
     model::id::{ChannelId, UserId},
 };
 use std::sync::{Arc, RwLock};
 use tracing::warn;
+
+/// Adds the request and HTTP status to a failed Discord call. Serenity's own message leaves them out,
+/// and when Discord's error body isn't JSON that message only says it couldn't be decoded.
+fn with_status(e: serenity::Error) -> anyhow::Error {
+    let context = match &e {
+        serenity::Error::Http(HttpError::UnsuccessfulRequest(r)) => Some(format!("{} {} returned HTTP {}", r.method, r.url, r.status_code)),
+        _ => None,
+    };
+    let err = anyhow::Error::from(e);
+    match context {
+        Some(c) => err.context(c),
+        None => err,
+    }
+}
 
 pub struct Dest {
     http: Http,
@@ -41,14 +55,14 @@ impl Dest {
             }
             match ch.send_message(&self.http, msg).await {
                 Ok(_) => delivered = true,
-                Err(e) => last_err = Some(anyhow::Error::from(e)),
+                Err(e) => last_err = Some(with_status(e)),
             }
         }
         for &u in &self.dms {
             // DMs fail if the user closed DMs / shares no server with the bot: log, don't abort.
             let res = async {
-                let dm = u.create_dm_channel(&self.http).await?;
-                dm.send_message(&self.http, CreateMessage::new().embed(embed.clone())).await?;
+                let dm = u.create_dm_channel(&self.http).await.map_err(with_status)?;
+                dm.send_message(&self.http, CreateMessage::new().embed(embed.clone())).await.map_err(with_status)?;
                 anyhow::Ok(())
             }
             .await;
@@ -70,13 +84,25 @@ impl Dest {
             if let Some(r) = role {
                 msg = msg.content(format!("<@&{r}>"));
             }
-            if let Err(e) = ChannelId::new(id).send_message(&self.http, msg).await {
+            if let Err(e) = ChannelId::new(id).send_message(&self.http, msg).await.map_err(with_status) {
                 warn!("could not post {game} alert to channel {id}: {e:#}");
             }
         }
         match (delivered, last_err) {
             (false, Some(e)) => Err(e),
             _ => Ok(()),
+        }
+    }
+
+    /// Posts a birthday embed to the servers that asked for birthdays. No ping, and nothing goes to
+    /// the env channel or DMs. Best-effort, like other server channels.
+    pub async fn send_birthdays(&self, game: &str, embed: CreateEmbed) {
+        let channels = self.guilds.read().unwrap().birthday_channels(game);
+        for id in channels {
+            let msg = CreateMessage::new().embed(embed.clone());
+            if let Err(e) = ChannelId::new(id).send_message(&self.http, msg).await.map_err(with_status) {
+                warn!("could not post {game} birthdays to channel {id}: {e:#}");
+            }
         }
     }
 }

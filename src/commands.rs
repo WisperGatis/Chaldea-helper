@@ -1,4 +1,4 @@
-//! Slash commands (gateway): /search (all games), /servant, /nikke, /student, /agent, /bd2, /genshin, /hi3, /hsr, /resonator, /arknights, /endfield, /azurlane, /nte, /limbus, /morimens, /r1999, /pgr, /uma, /gfl2, /e7, /gbf, /weapon, /tier-list, /patch-notes, /revenue, /silver-palace, /events, /banner, /status and the userspace commands /space, /box, /comp, /comp-save, /comp-edit and /comp-delete.
+//! Slash commands (gateway): /search (all games), /servant, /nikke, /student, /agent, /bd2, /genshin, /hi3, /hsr, /resonator, /arknights, /endfield, /azurlane, /nte, /detective, /limbus, /morimens, /r1999, /pgr, /uma, /gfl2, /e7, /gbf, /weapon, /tier-list, /patch-notes, /revenue, /silver-palace, /events, /banner, /status and the userspace commands /space, /box, /comp, /comp-save, /comp-edit and /comp-delete.
 use crate::arknights::{ArknightsEntry, ArknightsView};
 use crate::atlas::{self, Ability, ServantEntry, ServantView};
 use crate::azurlane::{AzurLaneIndex, EquipView, ShipView};
@@ -14,6 +14,7 @@ use crate::hsr::{self, HsrIndex, HsrView, LightConeView};
 use crate::limbus::{self, EgoView, IdentityView, LimbusIndex};
 use crate::morimens;
 use crate::nikke::{self, NikkeEntry, NikkeView};
+use crate::detective::{Detective, DetectiveIndex};
 use crate::nte::{self, NteIndex, NteView, NteWeaponView};
 use crate::codes;
 use crate::guilds::{self, Settings};
@@ -44,6 +45,7 @@ const SEARCH_KEYS: &[(&str, &str)] = &[
     ("endfield", "Endfield operator"),
     ("azurlane", "Azur Lane shipgirl"),
     ("nte", "NTE Esper"),
+    ("detective", "Silver Palace Detective"),
     ("limbus", "Limbus Identity"),
     ("ptn", "Path to Nowhere Sinner"),
     ("r1999", "Reverse: 1999 Arcanist"),
@@ -335,7 +337,7 @@ pub struct Handler {
     pub guilds: Arc<RwLock<guilds::Store>>,
     /// Each user's userspace: their box and comps (`/space`, `/box`, `/comp`).
     pub spaces: Arc<RwLock<crate::userspace::Store>>,
-    /// NIKKE redeem-code memory (first-seen times), shared with the code poller.
+    /// Redeem-code memory (first-seen times), shared with the code poller.
     pub codes: Arc<RwLock<codes::CodeStore>>,
     pub servants: Arc<RwLock<Vec<ServantEntry>>>,
     pub nikkes: Arc<RwLock<Vec<NikkeEntry>>>,
@@ -357,6 +359,7 @@ pub struct Handler {
     pub azurlane: Arc<RwLock<AzurLaneIndex>>,
     pub nte: Arc<RwLock<NteIndex>>,
     pub nte_api: String,
+    pub detectives: Arc<RwLock<DetectiveIndex>>,
     pub limbus: Arc<RwLock<LimbusIndex>>,
     pub limbus_api: String,
     pub ptn: Arc<RwLock<Vec<Sinner>>>,
@@ -478,6 +481,13 @@ impl EventHandler for Handler {
             );
         let nte_cmd = CreateCommand::new("nte")
             .description("Show a Neverness to Everness (NTE) Esper's stats and abilities (English)")
+            .add_option(
+                CreateCommandOption::new(CommandOptionType::String, "name", "Character name, start typing to search")
+                    .required(true)
+                    .set_autocomplete(true),
+            );
+        let detective_cmd = CreateCommand::new("detective")
+            .description("Show a Silver Palace Detective's stats and skills (English)")
             .add_option(
                 CreateCommandOption::new(CommandOptionType::String, "name", "Character name, start typing to search")
                     .required(true)
@@ -715,8 +725,13 @@ impl EventHandler for Handler {
             .add_option(revenue_game);
         let silver_cmd = CreateCommand::new("silver-palace")
             .description("Silver Palace App Store rating, review counts, price and current version");
+        let mut redeem_game = CreateCommandOption::new(CommandOptionType::String, "game", "Which game").required(true);
+        for g in &codes::GAMES {
+            redeem_game = redeem_game.add_string_choice(g.label(), g.key);
+        }
         let redeem_cmd = CreateCommand::new("redeem-code")
-            .description("List NIKKE redeem codes added in the last 7 days");
+            .description("List a game's new or still active redeem codes")
+            .add_option(redeem_game);
         let mut events_game = CreateCommandOption::new(CommandOptionType::String, "game", "Only show this game").required(false);
         for (key, label, _) in crate::events::GAMES {
             events_game = events_game.add_string_choice(label, key);
@@ -830,7 +845,12 @@ impl EventHandler for Handler {
                 CreateCommandOption::new(CommandOptionType::SubCommand, "ping", "Role to mention in this server's alerts (leave the role empty to clear)")
                     .add_sub_option(CreateCommandOption::new(CommandOptionType::Role, "role", "Role to ping")),
             )
-            .add_option(CreateCommandOption::new(CommandOptionType::SubCommand, "show", "Show this server's alert channel, ping role and tracked games"));
+            .add_option(CreateCommandOption::new(CommandOptionType::SubCommand, "show", "Show this server's alert channel, ping role and tracked games"))
+            .add_option(
+                CreateCommandOption::new(CommandOptionType::SubCommand, "birthdays", "Daily character birthdays: Blue Archive, Umamusume, Silver Palace")
+                    .add_sub_option(CreateCommandOption::new(CommandOptionType::Boolean, "enabled", "Turn birthday posts on or off").required(true))
+                    .add_sub_option(CreateCommandOption::new(CommandOptionType::Channel, "channel", "Birthday channel (leave empty to use the alert channel)")),
+            );
         let search_cmd = CreateCommand::new("search")
             .description("Search every game's characters and weapons at once")
             .add_option(
@@ -843,7 +863,7 @@ impl EventHandler for Handler {
             &ctx.http,
             vec![
                 cmd, nikke_cmd, student_cmd, agent_cmd, bd2_cmd, genshin_cmd, hi3_cmd, hsr_cmd, resonator_cmd,
-                arknights_cmd, endfield_cmd, azurlane_cmd, nte_cmd, limbus_cmd, r1999_cmd, ptn_cmd, pgr_cmd,
+                arknights_cmd, endfield_cmd, azurlane_cmd, nte_cmd, detective_cmd, limbus_cmd, r1999_cmd, ptn_cmd, pgr_cmd,
                 uma_cmd, gfl2_cmd, e7_cmd, gbf_cmd, morimens_cmd, weapon_cmd, search_cmd, tierlist_cmd, patch_cmd, revenue_cmd, silver_cmd, config_cmd, redeem_cmd,
                 events_cmd, watch_cmd, banner_cmd, status_cmd, space_cmd, box_cmd, comp_cmd, comp_save_cmd, comp_delete_cmd, comp_edit_cmd,
             ],
@@ -947,7 +967,8 @@ impl EventHandler for Handler {
                 if cmd.defer(&ctx.http).await.is_err() {
                     return;
                 }
-                let edit = match self.redeem_codes().await {
+                let key = cmd.data.options.iter().find_map(|o| o.value.as_str()).unwrap_or_default();
+                let edit = match self.redeem_codes(key).await {
                     Ok(embed) => EditInteractionResponse::new().embed(embed),
                     Err(msg) => EditInteractionResponse::new().content(msg),
                 };
@@ -1065,7 +1086,7 @@ impl EventHandler for Handler {
                     warn!("config reply failed: {e:#}");
                 }
             }
-            Interaction::Command(cmd) if matches!(cmd.data.name.as_str(), "servant" | "nikke" | "student" | "agent" | "bd2" | "genshin" | "hi3" | "hsr" | "resonator" | "arknights" | "endfield" | "azurlane" | "nte" | "limbus" | "r1999" | "ptn" | "pgr" | "uma" | "gfl2" | "e7" | "gbf" | "morimens" | "weapon" | "search" | "tier-list" | "patch-notes" | "revenue" | "silver-palace") => {
+            Interaction::Command(cmd) if matches!(cmd.data.name.as_str(), "servant" | "nikke" | "student" | "agent" | "bd2" | "genshin" | "hi3" | "hsr" | "resonator" | "arknights" | "endfield" | "azurlane" | "nte" | "detective" | "limbus" | "r1999" | "ptn" | "pgr" | "uma" | "gfl2" | "e7" | "gbf" | "morimens" | "weapon" | "search" | "tier-list" | "patch-notes" | "revenue" | "silver-palace") => {
                 // Pull out the subcommand name (only `/weapon` uses one) and the text the user typed.
                 let resolved = cmd.data.options();
                 let (subcmd, arg) = match resolved.first() {
@@ -1127,17 +1148,21 @@ impl EventHandler for Handler {
 }
 
 impl Handler {
-    /// Builds the `/redeem-code` reply from the live feed and the bot's first-seen times.
-    async fn redeem_codes(&self) -> Result<CreateEmbed, String> {
-        let list = codes::fetch(&self.http, &self.nikke_api).await.map_err(|e| {
-            warn!("NIKKE code feed failed: {e:#}");
-            "The NIKKE code feed didn't answer, try again in a moment (╥﹏╥)".to_string()
+    /// Builds the `/redeem-code` reply from the game's live source and the bot's first-seen times.
+    async fn redeem_codes(&self, key: &str) -> Result<CreateEmbed, String> {
+        // Discord keeps the old command, with no game option, for a short while after an update.
+        let Some(game) = codes::game(key) else {
+            return Err("Pick a game for `/redeem-code` (restart Discord if there's no `game` option yet).".into());
+        };
+        let list = codes::fetch(game, &self.nikke_api, &self.http).await.map_err(|e| {
+            warn!("{} code source failed: {e:#}", game.label());
+            format!("The {} code source didn't answer, try again in a moment (╥﹏╥)", game.label())
         })?;
         let seen = self.codes.read().unwrap().seen();
-        Ok(codes::command_embed(&list, &seen, codes::now()))
+        Ok(codes::command_embed(game, &list, &seen, codes::now()))
     }
 
-    /// Handles `/config channel|track|untrack|show` and returns the text to show the admin.
+    /// Handles `/config channel|track|untrack|ping|show|birthdays` and returns the text to show the admin.
     async fn config_command(&self, cmd: &CommandInteraction) -> String {
         let Some(guild) = cmd.guild_id else { return "`/config` only works inside a server.".into() };
         let gid = guild.get();
@@ -1169,6 +1194,32 @@ impl Handler {
                     Err(msg) => msg,
                 }
             }
+            "birthdays" => {
+                let enabled = sub_opts.iter().any(|o| matches!(o.value, ResolvedValue::Boolean(true)));
+                let channel = sub_opts.iter().find_map(|o| match o.value {
+                    ResolvedValue::Channel(c) => Some(c.id.get()),
+                    _ => None,
+                });
+                if let Err(msg) = self.update_guild(gid, |s| {
+                    s.birthdays = enabled;
+                    s.birthday_channel = channel;
+                }).await {
+                    return msg;
+                }
+                if !enabled {
+                    return "Birthday posts are off.".into();
+                }
+                let s = self.guilds.read().unwrap().get(gid);
+                let Some(target) = s.birthday_channel.or(s.channel) else {
+                    return "Birthday posts are on, but there's no channel yet. Use `/config channel`, or give `channel` here.".into();
+                };
+                let games: Vec<&str> = crate::birthdays::GAMES.iter().filter(|k| s.games.contains(**k)).filter_map(|k| guilds::label_for_key(k)).collect();
+                if games.is_empty() {
+                    "Birthday posts are on, but this server tracks none of Blue Archive, Umamusume or Silver Palace. Add one with `/config track`.".into()
+                } else {
+                    format!("Birthdays for {} will be posted in <#{target}>, once a day from 15:00 UTC.", games.join(", "))
+                }
+            }
             "track" | "untrack" => {
                 let key = sub_opts.iter().find_map(|o| match o.value {
                     ResolvedValue::String(s) => Some(s),
@@ -1196,7 +1247,12 @@ impl Handler {
                 };
                 let games: Vec<&str> = s.games.iter().filter_map(|k| guilds::label_for_key(k)).collect();
                 let tracked = if games.is_empty() { "none".to_string() } else { games.join(", ") };
-                format!("**Alert channel:** {channel}\n**Ping role:** {ping}\n**Tracking:** {tracked}")
+                let birthdays = match (s.birthdays, s.birthday_channel) {
+                    (false, _) => "off".to_string(),
+                    (true, Some(id)) => format!("on, in <#{id}>"),
+                    (true, None) => "on, in the alert channel".to_string(),
+                };
+                format!("**Alert channel:** {channel}\n**Ping role:** {ping}\n**Tracking:** {tracked}\n**Birthdays:** {birthdays}")
             }
         }
     }
@@ -1563,6 +1619,13 @@ impl Handler {
                     .map(|c| (format!("{} — ★{} {}", c.name, c.rarity, c.element), c.id.clone()))
                     .collect()
             }
+            "detective" => {
+                let idx = self.detectives.read().unwrap();
+                search(&idx.detectives, q, 25)
+                    .into_iter()
+                    .map(|d| (format!("{} — ★{} {} · {}", d.name, d.rarity, d.element, d.title), d.id.clone()))
+                    .collect()
+            }
             "limbus" => {
                 let idx = self.limbus.read().unwrap();
                 search(&idx.identities, q, 25).into_iter().map(|i| (i.title.clone(), i.title.clone())).collect()
@@ -1889,6 +1952,7 @@ impl Handler {
             "endfield" => self.endfield(arg),
             "azurlane" => self.azurlane(arg),
             "nte" => self.nte(arg).await,
+            "detective" => self.detective(arg),
             "limbus" => self.limbus_id(arg).await,
             "r1999" => self.r1999_char(arg).await,
             "ptn" => self.ptn_char(arg).await,
@@ -2340,6 +2404,20 @@ impl Handler {
             None => Err(format!("No Umamusume Support Card found for `{arg}` (≧﹏≦)")),
         }
     }
+    /// Silver Palace character lookup, answered from the list in memory.
+    fn detective(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
+        let idx = self.detectives.read().unwrap();
+        if idx.detectives.is_empty() {
+            return Err("Silver Palace database is still loading, try again in a moment (╥﹏╥)".into());
+        }
+        idx.detectives
+            .iter()
+            .find(|d| d.id == arg)
+            .or_else(|| search(&idx.detectives, arg, 1).first().copied())
+            .map(detective_embeds)
+            .ok_or_else(|| format!("No Silver Palace Detective found for `{arg}` (≧﹏≦)"))
+    }
+
     /// NTE character lookup. The index read is scoped in its own block so the lock is released before the fetch.
     async fn nte(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
         let (version, id, jp_name) = {
@@ -3590,6 +3668,60 @@ fn azurlane_equip_embeds(v: &EquipView) -> Vec<CreateEmbed> {
         .footer(CreateEmbedFooter::new("Azur Lane Equipment (max tier) · AzurAPI / Koumakan Wiki"));
     if let Some(i) = &v.icon { main = main.thumbnail(i); }
     vec![main]
+}
+
+/// Silver Palace character reply. The colour follows the element. Each skill gets its own embed.
+fn detective_embeds(d: &Detective) -> Vec<CreateEmbed> {
+    let colour = match d.element.as_str() {
+        "Ignis" => 0xE5533C,
+        "Glacies" => 0x5BC8F5,
+        "Fulmen" => 0x9B6BFF,
+        "Radiatio" => 0x8BD450,
+        "Gravitas" => 0x6C7BD9,
+        "Alba" => 0xF4E3A1,
+        "Ferrugo" => 0xB5713A,
+        _ => 0xC9B037,
+    };
+    let title = match &d.jp_name {
+        Some(jp) => format!("{} ({jp})", d.name),
+        None => d.name.clone(),
+    };
+    let join = |parts: &[&str]| parts.iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" · ");
+    let mut lines = vec![format!("**{}** · {}", "★".repeat(d.rarity as usize), join(&[&d.element, &d.identity, &d.role]))];
+    if !d.title.is_empty() {
+        lines.push(d.title.clone());
+    }
+    if !d.stats.is_empty() {
+        lines.push(format!("Lv.1: {}", d.stats));
+    }
+    if !d.birthday.is_empty() {
+        lines.push(format!("Birthday: {}", d.birthday));
+    }
+    if !d.summary.is_empty() {
+        lines.push(format!("\n*{}*", trunc(&d.summary, 300)));
+    }
+    let mut main = CreateEmbed::new()
+        .title(title)
+        .description(lines.join("\n"))
+        .colour(colour)
+        .footer(CreateEmbedFooter::new("Silver Palace · unofficial data from mc-ctrl/SilverPalaceWiki"));
+    if let Some(p) = &d.portrait { main = main.image(p); }
+    if let Some(t) = &d.thumb { main = main.thumbnail(t); }
+
+    let lens: Vec<usize> = d.skills.iter().map(|s| s.desc.chars().count()).collect();
+    let caps = budget_lengths(&lens, 4800);
+
+    let mut out = vec![main];
+    for (s, cap) in d.skills.iter().zip(caps) {
+        out.push(
+            CreateEmbed::new()
+                .title(format!("{}: {}", s.label, s.name))
+                .description(trunc(&s.desc, cap.min(3500)))
+                .colour(colour),
+        );
+    }
+    out.truncate(10);
+    out
 }
 
 /// NTE character reply. The colour follows the element. Each ability gets its own embed.

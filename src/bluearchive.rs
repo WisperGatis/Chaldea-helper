@@ -15,6 +15,8 @@ pub struct StudentEntry {
     pub bullet_type: String,
     pub school: String,
     pub rarity: u8,
+    /// "month/day", or "-" if SchaleDB has none.
+    pub birthday: String,
     pub view: StudentView,
     order: u64,
     haystack: String,
@@ -358,6 +360,7 @@ fn parse_students(base: &str, en: &Value, jp: Option<&Value>, loc: &Value) -> Ve
             bullet_type,
             school,
             rarity,
+            birthday: st(&s["BirthDay"]).to_string(),
             view,
         });
     }

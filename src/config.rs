@@ -54,6 +54,7 @@ pub struct Config {
     pub nikke_check: bool,
     /// Announce new NIKKE redeem codes from the BlablaLink feed.
     pub nikke_codes: bool,
+    pub game_codes: bool,
     pub nikke_api: String,
     pub schaledb_url: String,
     pub zzz_api: String,
@@ -67,6 +68,7 @@ pub struct Config {
     pub endfield_api: String,
     pub azurlane_api: String,
     pub nte_api: String,
+    pub silver_palace_data_url: String,
     pub limbus_api: String,
     pub r1999_api: String,
     pub pgr_api: String,
@@ -228,6 +230,7 @@ impl Config {
             silver_palace_country: var("SILVER_PALACE_STORE_COUNTRY").unwrap_or_else(|| "us".into()),
             store_watches,
             nikke_codes: var("NIKKE_CODES").map(|v| v != "false" && v != "0").unwrap_or(true),
+            game_codes: var("GAME_CODES").map(|v| v != "false" && v != "0").unwrap_or(true),
             nikke_api: var("NIKKE_API_URL").unwrap_or_else(|| "https://nikke-api.pages.dev".into()).trim_end_matches('/').to_string(),
             schaledb_url: var("SCHALEDB_URL").unwrap_or_else(|| "https://schaledb.com".into()).trim_end_matches('/').to_string(),
             zzz_api: var("ZZZ_API_URL").unwrap_or_else(|| "https://static.nanoka.cc".into()).trim_end_matches('/').to_string(),
@@ -250,6 +253,7 @@ impl Config {
                 .trim_end_matches('/')
                 .to_string(),
             nte_api: var("NTE_API_URL").unwrap_or_else(|| "https://static.nanoka.cc".into()).trim_end_matches('/').to_string(),
+            silver_palace_data_url: var("SILVER_PALACE_DATA_URL").unwrap_or_else(|| "https://raw.githubusercontent.com/mc-ctrl/SilverPalaceWiki/main".into()).trim_end_matches('/').to_string(),
             limbus_api: var("LIMBUS_API_URL").unwrap_or_else(|| "https://limbuscompany.wiki.gg/api.php".into()),
             r1999_api: var("R1999_API_URL").unwrap_or_else(|| "https://reverse1999.fandom.com/api.php".into()),
             pgr_api: var("PGR_API_URL").unwrap_or_else(|| "https://punishing-gray-raven.fandom.com/api.php".into()),

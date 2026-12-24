@@ -1,5 +1,6 @@
 mod arknights;
 mod banners;
+mod birthdays;
 mod atlas;
 mod azurlane;
 mod bd2;
@@ -18,6 +19,7 @@ mod guilds;
 mod gfl2;
 mod hi3;
 mod codes;
+mod detective;
 mod hsr;
 mod limbus;
 mod morimens;
@@ -69,13 +71,13 @@ async fn main() -> Result<()> {
     let guilds = Arc::new(RwLock::new(guilds::Store::load(cfg.state_path.with_file_name("guilds.json")).await));
     let dest = Arc::new(notify::Dest::new(&cfg, guilds.clone()));
     let watches = Arc::new(tokio::sync::Mutex::new(watch::Store::load(&cfg.state_path.with_file_name("watches.json")).await));
-    // NIKKE redeem codes: remembered in codes.json so each code is announced once.
+    // Redeem codes: remembered in codes.json so each code is announced once.
     let codes = Arc::new(RwLock::new(codes::CodeStore::load(cfg.state_path.with_file_name("codes.json")).await));
-    if cfg.nikke_codes {
+    if cfg.nikke_codes || cfg.game_codes {
         tokio::spawn(codes::run(cfg.clone(), http.clone(), dest.clone(), codes.clone()));
     }
     let poller = tokio::spawn(poll_loop(cfg.clone(), http.clone(), dest.clone(), watches.clone()));
-    let resets = tokio::spawn(reset::run(cfg.clone(), dest));
+    let resets = tokio::spawn(reset::run(cfg.clone(), dest.clone()));
 
     // The /slash-command bot only runs when ENABLE_COMMANDS is on. Each game gets its own
     // in-memory index: an empty container here, filled by a refresh_* task spawned below.
@@ -107,6 +109,8 @@ async fn main() -> Result<()> {
         tokio::spawn(refresh_azurlane(http.clone(), cfg.azurlane_api.clone(), azurlane.clone()));
         let nte = Arc::new(RwLock::new(nte::NteIndex::default()));
         tokio::spawn(refresh_nte(http.clone(), cfg.nte_api.clone(), nte.clone()));
+        let detectives = Arc::new(RwLock::new(detective::DetectiveIndex::default()));
+        tokio::spawn(refresh_detectives(http.clone(), cfg.silver_palace_data_url.clone(), detectives.clone()));
         let limbus = Arc::new(RwLock::new(limbus::LimbusIndex::default()));
         tokio::spawn(refresh_limbus(http.clone(), cfg.limbus_api.clone(), limbus.clone()));
         let r1999 = Arc::new(RwLock::new(r1999::R1999Index::default()));
@@ -129,6 +133,9 @@ async fn main() -> Result<()> {
         // Hand every index and per-game API base URL to the command handler. The handler
         // holds these for its whole lifetime, so it can answer /commands without refetching.
         // Per-user userspace (`/space`, `/box`, `/comp`), saved as userspace.json next to state.json.
+        // Birthdays read the character lists above, and servers opt in with /config.
+        let sources = birthdays::Sources { students: students.clone(), uma: uma.clone(), detectives: detectives.clone() };
+        tokio::spawn(birthdays::run(sources, dest.clone(), cfg.state_path.with_file_name("birthdays.json")));
         let spaces = Arc::new(RwLock::new(userspace::Store::load(cfg.state_path.with_file_name("userspace.json")).await));
         let handler = commands::Handler {
             http: http.clone(),
@@ -157,6 +164,7 @@ async fn main() -> Result<()> {
             azurlane,
             nte,
             nte_api: cfg.nte_api.clone(),
+            detectives,
             limbus,
             morimens,
             limbus_api: cfg.limbus_api.clone(),
@@ -429,6 +437,23 @@ async fn refresh_azurlane(http: reqwest::Client, base: String, out: Arc<RwLock<a
             }
             Err(e) => {
                 warn!("azur lane list load failed: {e:#}");
+                Duration::from_secs(600)
+            }
+        };
+        tokio::time::sleep(wait).await;
+    }
+}
+
+async fn refresh_detectives(http: reqwest::Client, base: String, out: Arc<RwLock<detective::DetectiveIndex>>) {
+    loop {
+        let wait = match detective::fetch_index(&http, &base).await {
+            Ok(idx) => {
+                info!("loaded {} silver palace characters", idx.detectives.len());
+                *out.write().unwrap() = idx;
+                Duration::from_secs(24 * 3600)
+            }
+            Err(e) => {
+                warn!("silver palace character load failed: {e:#}");
                 Duration::from_secs(600)
             }
         };

@@ -65,6 +65,12 @@ pub struct Settings {
     /// Role to mention in this server's alerts.
     #[serde(default)]
     pub ping_role: Option<u64>,
+    /// Whether this server gets daily character birthdays.
+    #[serde(default)]
+    pub birthdays: bool,
+    /// Channel for birthdays. The alert channel if unset.
+    #[serde(default)]
+    pub birthday_channel: Option<u64>,
 }
 
 pub struct Store {
@@ -117,6 +123,16 @@ impl Store {
         self.servers.remove(&guild).is_some()
     }
 
+    /// Birthday channel of every server that turned birthdays on and follows the game.
+    pub fn birthday_channels(&self, game_label: &str) -> Vec<u64> {
+        let Some(key) = key_for_label(game_label) else { return Vec::new() };
+        self.servers
+            .values()
+            .filter(|s| s.birthdays && s.games.contains(key))
+            .filter_map(|s| s.birthday_channel.or(s.channel))
+            .collect()
+    }
+
     /// (channel, ping role) of every server that follows the game with this label.
     /// Servers without a channel are skipped.
     pub fn destinations_for(&self, game_label: &str) -> Vec<(u64, Option<u64>)> {
@@ -140,6 +156,18 @@ pub async fn write_file(path: &Path, bytes: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn birthdays_are_opt_in_and_can_use_their_own_channel() {
+        let mut store = Store { path: PathBuf::from("unused.json"), servers: BTreeMap::new() };
+        store.update(1, |s| { s.channel = Some(100); s.games.insert("uma".into()); });
+        assert!(store.birthday_channels("Umamusume").is_empty());
+        store.update(1, |s| s.birthdays = true);
+        assert_eq!(store.birthday_channels("Umamusume"), vec![100]);
+        store.update(1, |s| s.birthday_channel = Some(101));
+        assert_eq!(store.birthday_channels("Umamusume"), vec![101]);
+        assert!(store.birthday_channels("Blue Archive").is_empty());
+    }
 
     #[test]
     fn routes_alerts_only_to_servers_following_the_game() {

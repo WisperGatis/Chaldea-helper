@@ -19,16 +19,34 @@ Each server can choose where its alerts go and which games it follows, without t
 - **`/config track <game>`** — start alerts for `FGO JP`, `NIKKE`, `Arknights`, `Genshin`, `HSR`, `ZZZ`, `HI3`, `Morimens`, `Silver Palace`, `Neverness to Everness`, `Reverse: 1999`, `Punishing: Gray Raven`, `Umamusume`, `Girls' Frontline 2`, `Path to Nowhere`, `Epic Seven`, `Brown Dust 2`, `Granblue Fantasy`, `Wuthering Waves`, `Limbus Company`, `Arknights: Endfield`, `Blue Archive` or `Azur Lane` (updates, events, notices/banners and resets where the game has them)
 - **`/config untrack <game>`** — stop alerts for a game
 - **`/config ping [role]`** — mention a role in this server's alerts (leave the role empty to clear)
-- **`/config show`** — show the alert channel, ping role and tracked games
+- **`/config show`** — show the alert channel, ping role, tracked games and birthday setting
+- **`/config birthdays <enabled> [channel]`** — daily character birthdays (see below)
 
 Settings are saved in `guilds.json`, next to `state.json`. The bot needs permission to send messages and embeds in the chosen channel. To ping a role that isn't set to "allow anyone to @mention", the bot also needs the "Mention @everyone, @here and All Roles" permission in that channel. Alerts still depend on the bot's own switches: a game that is turned off in `.env` (for example `NIKKE_CHECK=false` or `RESET_GAMES` without `nikke`) won't be sent to any server.
+
+## Character birthdays
+
+Off by default. `/config birthdays enabled:True` posts the day's birthdays for the games the server tracks, in the alert channel or in the `channel` you give. Leaving `channel` empty goes back to the alert channel. No role is pinged.
+
+Games: **Blue Archive** (SchaleDB), **Umamusume** and **Silver Palace** (for the characters whose birthday the data lists). NIKKE is not included: its data source has no birthdays.
+
+A day is a Japan calendar day, so posts go out from 15:00 UTC. If you turn birthdays on after that day's post, the first one comes the next day. 29 February birthdays are posted on the 28th in other years. Needs `ENABLE_COMMANDS` (on by default). The days already posted are saved in `birthdays.json`, next to `state.json`.
 
 ## `/watch` — personal event reminders
 
 Use **`/watch add <game>`** to receive a private DM when a scheduled event or banner period starts and 24 hours before it ends. **`/watch list`** shows your subscriptions; **`/watch remove <game>`** stops one. All replies are private. The bot must be able to DM you, and reminders arrive on its next polling tick. Games are the same 11 covered by `/events`; some games' entries are banner or version windows rather than every in-game event. Existing events are baselined when you subscribe, so you only receive reminders for later starts and endings. Subscriptions are saved in `watches.json` next to `state.json` and require event alerts to be enabled.
 
-## `/redeem-code`
-Lists NIKKE redeem codes first seen by the bot in the last 7 days. If there are none, it lists the codes still active. The code list comes from the public BlablaLink feed through `nikke-api.pages.dev`, and the feed doesn't say what each code gives. Codes the bot finds are saved in `codes.json`, so each one is announced once. There is no FGO JP code source yet.
+## `/redeem-code <game>`
+Lists the game's codes first seen by the bot in the last 7 days. If there are none, it lists the codes still listed as active. New codes are also announced to the env channel and to servers that follow the game. Codes that are already active on the first check are recorded without an announcement. Codes the bot finds are saved in `codes.json`, so each one is announced once.
+
+| Game | Source (all unofficial or community-run) | Says what a code gives |
+|---|---|---|
+| NIKKE | BlablaLink feed through `nikke-api.pages.dev` | no |
+| Genshin Impact, Honkai: Star Rail, Zenless Zone Zero, Honkai Impact 3rd | [hoyo-codes](https://github.com/seriaati/hoyo-codes) | mostly |
+| Wuthering Waves | [community wiki](https://wutheringwaves.wiki.gg/wiki/Redemption_Code) | yes |
+| Arknights: Endfield | [Talos Ledger](https://talos-ledger.pages.dev/codes/) | yes |
+
+A source can lag behind the game, so a listed code may already have expired. There is no code source for the other games yet.
 
 ## Event alerts and `/events`
 
@@ -110,7 +128,7 @@ cp .env.example .env   # then edit it
 | `FGO_BUNDLE_ID`, `FGO_STORE_COUNTRY` | no | Default `com.aniplex.fategrandorder` and `jp` |
 | `CHECK_INTERVAL_HOURS` | no | Default `3` (decimals OK) |
 | `ATLAS_CHECK` | no | Default `true` |
-| `ENABLE_COMMANDS` | no | Default `true`. Enables `/search`, `/ptn`, `/servant`, `/nikke`, `/student`, `/agent`, `/bd2`, `/genshin`, `/hi3`, `/hsr`, `/resonator`, `/arknights`, `/endfield`, `/azurlane`, `/nte`, `/morimens`, `/weapon`, `/tier-list`, `/patch-notes`, `/revenue`, `/events` and `/config` (keeps a gateway connection open) |
+| `ENABLE_COMMANDS` | no | Default `true`. Enables `/search`, `/ptn`, `/servant`, `/nikke`, `/student`, `/agent`, `/bd2`, `/genshin`, `/hi3`, `/hsr`, `/resonator`, `/arknights`, `/endfield`, `/azurlane`, `/nte`, `/detective`, `/morimens`, `/weapon`, `/tier-list`, `/patch-notes`, `/revenue`, `/events` and `/config` (keeps a gateway connection open) |
 | `NIKKE_CHECK` | no | Default `true` |
 | `MORIMENS_CHECK`, `MORIMENS_BUNDLE_ID`, `MORIMENS_STORE_COUNTRY` | no | Default `true`, `com.qookkagames.z1.hk` and `us` |
 | `SILVER_PALACE_CHECK`, `SILVER_PALACE_BUNDLE_ID`, `SILVER_PALACE_STORE_COUNTRY` | no | Default `true`, `com.elementagames.silverpalace.apple` and `us` |
@@ -129,9 +147,11 @@ cp .env.example .env   # then edit it
 | `ARKNIGHTS_IMG_URL` | no | Default `yuanyan3060/ArknightsGameResource` base URL (icons & portraits for `/arknights`) |
 | `ENDFIELD_API_URL` | no | Default `https://api.dotgg.gg` (data source for `/endfield` & `/weapon endfield`) |
 | `AZURLANE_API_URL` | no | Default `AzurAPI/azurapi-js-setup` base URL (data source for `/azurlane` & `/weapon azurlane`) |
+| `SILVER_PALACE_DATA_URL` | no | Default `https://raw.githubusercontent.com/mc-ctrl/SilverPalaceWiki/main` (data source for `/detective`) |
 | `NTE_API_URL` | no | Default `https://static.nanoka.cc` (data source for `/nte` & `/weapon nte`) |
 | `RESET_REMINDERS`, `RESET_GAMES`, `FGO_RESET_UTC`, `NIKKE_RESET_UTC`, `MORIMENS_RESET_UTC`, `RESET_WARN_MINUTES` | no | See *Daily reset reminders* |
 | `NIKKE_CODES` | no | Default `true`. Announce newly active NIKKE redeem codes to the env channel and to servers that follow NIKKE. Also needed for `/redeem-code`'s memory of what's new. |
+| `GAME_CODES` | no | Default `true`. The same for Genshin, HSR, ZZZ, HI3, Wuthering Waves and Endfield. |
 | `PING_ROLE_ID` | no | Role to ping in the `DISCORD_CHANNEL_ID` channel. Servers set their own with `/config ping`. |
 | `STATE_PATH` | no | Default `state.json` |
 | `RUST_LOG` | no | Default `info` |
@@ -214,6 +234,12 @@ Same idea for **Neverness to Everness (NTE)**: start typing (`sakiri`, `nanally`
 
 Data and images come from [nanoka.cc](https://nte.nanoka.cc) (unofficial, free, non-commercial; game content © Hotta Studio / Perfect World). Point `NTE_API_URL` at a mirror to switch.
 
+## `/detective <name>`
+
+Same idea for **Silver Palace**: start typing (`ashley`, `cinderella`, `hugin`, `red rose`…) and autocomplete lists matching Detectives. The reply shows the portrait, rarity, element, identity, role, level 1 HP/ATK/DEF, birthday, profile and each skill.
+
+Data and images come from [mc-ctrl/SilverPalaceWiki](https://github.com/mc-ctrl/SilverPalaceWiki) (unofficial; game content belongs to its rights holders), reloaded every 24h. Point `SILVER_PALACE_DATA_URL` at a mirror to switch.
+
 ## `/limbus <name>`, `/r1999 <name>`, `/pgr <name>` & `/uma <name>`
 
 - **`/limbus <name>`** — **Limbus Company** Identities (Sinner, 0/00/000 rarity, stats, Slash/Pierce/Blunt resistances, Skill 1–3 & Defense with Sin/Base/Coin power, Combat & Support Passives; data from `limbuscompany.wiki.gg`).
@@ -230,7 +256,7 @@ A Morimens Awakener's rarity, Realm, role, base stats, Exalt, Command Cards, Enl
 
 ## `/search <name>`
 
-Searches **every** character and weapon list at once: FGO servants, NIKKE, Blue Archive, ZZZ agents, Brown Dust 2, Genshin, HI3, HSR, WuWa, Arknights, Endfield, Azur Lane, NTE, Limbus, Path to Nowhere, Reverse: 1999, PGR, Umamusume, GFL2, Epic Seven, GBF, Morimens, and every `/weapon` list. Start typing and the dropdown shows the game next to each match (round-robin, so one big list can't crowd out the others). Picking a result opens the same reply as its game's command. Typing a name and sending without picking uses the top suggestion. GBF is searched from its cached list here, so it does not call the live GBF API on every keystroke.
+Searches **every** character and weapon list at once: FGO servants, NIKKE, Blue Archive, ZZZ agents, Brown Dust 2, Genshin, HI3, HSR, WuWa, Arknights, Endfield, Azur Lane, NTE, Silver Palace, Limbus, Path to Nowhere, Reverse: 1999, PGR, Umamusume, GFL2, Epic Seven, GBF, Morimens, and every `/weapon` list. Start typing and the dropdown shows the game next to each match (round-robin, so one big list can't crowd out the others). Picking a result opens the same reply as its game's command. Typing a name and sending without picking uses the top suggestion. GBF is searched from its cached list here, so it does not call the live GBF API on every keystroke.
 
 ## `/weapon <wuwa|genshin|hi3|hsr|zzz|endfield|azurlane|nte|limbus|r1999|pgr|uma|gfl2|e7|gbf|morimens> <name>`
 
@@ -303,7 +329,7 @@ Use `/space export` regularly. A backup can be restored on any Discord account, 
 
 Shows how the bot's background data sources are doing. For each source it gives the time of the last successful fetch, and, if the last checks failed, how many times in a row and the last error. A source with three or more failures in a row turns the embed red.
 
-It covers the App Store and Atlas checks, NIKKE redeem codes, HoYoLAB notices, event feeds, the Atlas servant list and the `/banner` wiki lists. The registry is kept in memory, so it starts empty after a restart and fills in as each source is next checked. Nothing is saved to disk.
+It covers the App Store and Atlas checks, redeem codes, HoYoLAB notices, event feeds, the Atlas servant list and the `/banner` wiki lists. The registry is kept in memory, so it starts empty after a restart and fills in as each source is next checked. Nothing is saved to disk.
 
 ## `/tier-list <game>`
 
