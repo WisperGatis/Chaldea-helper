@@ -136,6 +136,7 @@ async fn main() -> Result<()> {
         // Birthdays read the character lists above, and servers opt in with /config.
         let sources = birthdays::Sources { students: students.clone(), uma: uma.clone(), detectives: detectives.clone() };
         tokio::spawn(birthdays::run(sources, dest.clone(), cfg.state_path.with_file_name("birthdays.json")));
+        tokio::spawn(watch::run_resets(watches.clone(), serenity::http::Http::new(&cfg.token), cfg.reset_games.clone(), cfg.state_path.with_file_name("watches.json")));
         let spaces = Arc::new(RwLock::new(userspace::Store::load(cfg.state_path.with_file_name("userspace.json")).await));
         let handler = commands::Handler {
             http: http.clone(),
@@ -182,6 +183,7 @@ async fn main() -> Result<()> {
             gbf_api: cfg.gbf_api.clone(),
             events_path: cfg.state_path.with_file_name("events.json"),
             watches,
+            reset_games: cfg.reset_games.clone(),
             watches_path: cfg.state_path.with_file_name("watches.json"),
         };
         // GUILDS only: slash commands and autocomplete need no intent, and guild join/leave events

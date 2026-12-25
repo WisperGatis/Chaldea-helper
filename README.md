@@ -16,23 +16,27 @@ When a version changes, the bot posts an embed in your channel (optionally pingi
 ## `/config` — per-server settings (Manage Server required)
 Each server can choose where its alerts go and which games it follows, without touching the bot's `.env`.
 - **`/config channel [channel]`** — send this server's alerts to a channel (defaults to the current one)
-- **`/config track <game>`** — start alerts for `FGO JP`, `NIKKE`, `Arknights`, `Genshin`, `HSR`, `ZZZ`, `HI3`, `Morimens`, `Silver Palace`, `Neverness to Everness`, `Reverse: 1999`, `Punishing: Gray Raven`, `Umamusume`, `Girls' Frontline 2`, `Path to Nowhere`, `Epic Seven`, `Brown Dust 2`, `Granblue Fantasy`, `Wuthering Waves`, `Limbus Company`, `Arknights: Endfield`, `Blue Archive` or `Azur Lane` (updates, events, notices/banners and resets where the game has them)
+- **`/config track <game> [channel]`** — start alerts for `FGO JP`, `NIKKE`, `Arknights`, `Genshin`, `HSR`, `ZZZ`, `HI3`, `Morimens`, `Silver Palace`, `Neverness to Everness`, `Reverse: 1999`, `Punishing: Gray Raven`, `Umamusume`, `Girls' Frontline 2`, `Path to Nowhere`, `Epic Seven`, `Brown Dust 2`, `Granblue Fantasy`, `Wuthering Waves`, `Limbus Company`, `Arknights: Endfield`, `Blue Archive` or `Azur Lane` (updates, events, notices/banners and resets where the game has them). Give `channel` to send that game somewhere other than the alert channel. Run it again without `channel` to move the game back
 - **`/config untrack <game>`** — stop alerts for a game
 - **`/config ping [role]`** — mention a role in this server's alerts (leave the role empty to clear)
 - **`/config show`** — show the alert channel, ping role, tracked games and birthday setting
 - **`/config birthdays <enabled> [channel]`** — daily character birthdays (see below)
 
+A game has one channel per server, and several games can share one. The ping role is the same in every channel.
+
 Settings are saved in `guilds.json`, next to `state.json`. The bot needs permission to send messages and embeds in the chosen channel. To ping a role that isn't set to "allow anyone to @mention", the bot also needs the "Mention @everyone, @here and All Roles" permission in that channel. Alerts still depend on the bot's own switches: a game that is turned off in `.env` (for example `NIKKE_CHECK=false` or `RESET_GAMES` without `nikke`) won't be sent to any server.
 
 ## Character birthdays
 
-Off by default. `/config birthdays enabled:True` posts the day's birthdays for the games the server tracks, in the alert channel or in the `channel` you give. Leaving `channel` empty goes back to the alert channel. No role is pinged.
+Off by default. `/config birthdays enabled:True` posts the day's birthdays for the games the server tracks, in each game's channel or in the `channel` you give. Leaving `channel` empty goes back to the game channels. No role is pinged.
 
 Games: **Blue Archive** (SchaleDB), **Umamusume** and **Silver Palace** (for the characters whose birthday the data lists). NIKKE is not included: its data source has no birthdays.
 
 A day is a Japan calendar day, so posts go out from 15:00 UTC. If you turn birthdays on after that day's post, the first one comes the next day. 29 February birthdays are posted on the 28th in other years. Needs `ENABLE_COMMANDS` (on by default). The days already posted are saved in `birthdays.json`, next to `state.json`.
 
-## `/watch` — personal event reminders
+## `/watch` — personal event and reset reminders
+
+Use **`/watch reset-add <game> [hours_before]`** for a DM at each daily reset of FGO JP, NIKKE or Morimens, or up to 23 hours before it. **`/watch reset-remove <game>`** stops it. Run `reset-add` again to change the lead time. These follow the operator's `RESET_REMINDERS`, `RESET_GAMES` and reset time settings, and a reminder more than an hour late is skipped.
 
 Use **`/watch add <game>`** to receive a private DM when a scheduled event or banner period starts and 24 hours before it ends. **`/watch list`** shows your subscriptions; **`/watch remove <game>`** stops one. All replies are private. The bot must be able to DM you, and reminders arrive on its next polling tick. Games are the same 11 covered by `/events`; some games' entries are banner or version windows rather than every in-game event. Existing events are baselined when you subscribe, so you only receive reminders for later starts and endings. Subscriptions are saved in `watches.json` next to `state.json` and require event alerts to be enabled.
 

@@ -379,6 +379,8 @@ pub struct Handler {
     pub events_path: PathBuf,
     pub watches: Arc<tokio::sync::Mutex<crate::watch::Store>>,
     pub watches_path: PathBuf,
+    /// Daily resets the operator has enabled, for `/watch reset-add`.
+    pub reset_games: Vec<crate::config::ResetGame>,
 }
 
 #[async_trait]
@@ -745,8 +747,12 @@ impl EventHandler for Handler {
         for (key, label, _) in crate::events::GAMES {
             watch_game = watch_game.add_string_choice(label, key);
         }
+        let mut reset_game = CreateCommandOption::new(CommandOptionType::String, "game", "Game").required(true);
+        for key in crate::watch::RESET_GAMES {
+            reset_game = reset_game.add_string_choice(guilds::label_for_key(key).unwrap_or(key), key);
+        }
         let watch_cmd = CreateCommand::new("watch")
-            .description("Get private reminders for a game's scheduled events")
+            .description("Get private reminders for game events and daily resets")
             .add_option(
                 CreateCommandOption::new(
                     CommandOptionType::SubCommand,
@@ -767,7 +773,20 @@ impl EventHandler for Handler {
                 CommandOptionType::SubCommand,
                 "list",
                 "Show your watched games",
-            ));
+            ))
+            .add_option(
+                CreateCommandOption::new(CommandOptionType::SubCommand, "reset-add", "DM me about a game's daily reset")
+                    .add_sub_option(reset_game.clone())
+                    .add_sub_option(
+                        CreateCommandOption::new(CommandOptionType::Integer, "hours_before", "Remind me this many hours early (default: at reset)")
+                            .min_int_value(0)
+                            .max_int_value(23),
+                    ),
+            )
+            .add_option(
+                CreateCommandOption::new(CommandOptionType::SubCommand, "reset-remove", "Stop daily reset reminders for a game")
+                    .add_sub_option(reset_game),
+            );
         let mut banner_game = CreateCommandOption::new(CommandOptionType::String, "game", "Game").required(true);
         for (key, name) in crate::banners::choices() {
             banner_game = banner_game.add_string_choice(name, key);
@@ -839,7 +858,9 @@ impl EventHandler for Handler {
                 CreateCommandOption::new(CommandOptionType::SubCommand, "channel", "Send this server's alerts to a channel")
                     .add_sub_option(CreateCommandOption::new(CommandOptionType::Channel, "channel", "Channel (defaults to this one)")),
             )
-            .add_option(CreateCommandOption::new(CommandOptionType::SubCommand, "track", "Start alerts for a game (updates, events, resets where available)").add_sub_option(game_option.clone()))
+            .add_option(CreateCommandOption::new(CommandOptionType::SubCommand, "track", "Start alerts for a game (updates, events, resets where available)")
+                .add_sub_option(game_option.clone())
+                .add_sub_option(CreateCommandOption::new(CommandOptionType::Channel, "channel", "Channel for this game (leave empty to use the alert channel)")))
             .add_option(CreateCommandOption::new(CommandOptionType::SubCommand, "untrack", "Stop alerts for a game").add_sub_option(game_option))
             .add_option(
                 CreateCommandOption::new(CommandOptionType::SubCommand, "ping", "Role to mention in this server's alerts (leave the role empty to clear)")
@@ -1059,6 +1080,17 @@ impl EventHandler for Handler {
                     }
                     "remove" => watches.remove(cmd.user.id.get(), game.unwrap_or("")),
                     "list" => watches.list(cmd.user.id.get()),
+                    "reset-add" => {
+                        let hours = opts.first().and_then(|o| match &o.value {
+                            ResolvedValue::SubCommand(children) => children.iter().find_map(|c| match c.value {
+                                ResolvedValue::Integer(n) => u8::try_from(n).ok(),
+                                _ => None,
+                            }),
+                            _ => None,
+                        });
+                        watches.add_reset(cmd.user.id.get(), game.unwrap_or(""), hours.unwrap_or(0), &self.reset_games, crate::events::now())
+                    }
+                    "reset-remove" => watches.remove_reset(cmd.user.id.get(), game.unwrap_or("")),
                     _ => "Unknown watch action.".into(),
                 };
                 if sub != "list" {
@@ -1210,14 +1242,17 @@ impl Handler {
                     return "Birthday posts are off.".into();
                 }
                 let s = self.guilds.read().unwrap().get(gid);
-                let Some(target) = s.birthday_channel.or(s.channel) else {
-                    return "Birthday posts are on, but there's no channel yet. Use `/config channel`, or give `channel` here.".into();
-                };
-                let games: Vec<&str> = crate::birthdays::GAMES.iter().filter(|k| s.games.contains(**k)).filter_map(|k| guilds::label_for_key(k)).collect();
+                                let games: Vec<&str> = crate::birthdays::GAMES.iter().filter(|k| s.games.contains(**k)).filter_map(|k| guilds::label_for_key(k)).collect();
                 if games.is_empty() {
                     "Birthday posts are on, but this server tracks none of Blue Archive, Umamusume or Silver Palace. Add one with `/config track`.".into()
                 } else {
-                    format!("Birthdays for {} will be posted in <#{target}>, once a day from 15:00 UTC.", games.join(", "))
+                    let target = match s.birthday_channel {
+                        Some(c) => format!("in <#{c}>"),
+                        None => "in each game's channel".into(),
+                    };
+                    let missing = s.birthday_channel.is_none() && crate::birthdays::GAMES.iter().any(|k| s.games.contains(*k) && s.channel_for(k).is_none());
+                    let hint = if missing { " Some of these games have no channel yet: use `/config channel`, or give `channel` here." } else { "" };
+                    format!("Birthdays for {} will be posted {target}, once a day from 15:00 UTC.{hint}", games.join(", "))
                 }
             }
             "track" | "untrack" => {
@@ -1227,10 +1262,20 @@ impl Handler {
                 }).unwrap_or("");
                 let Some(label) = guilds::label_for_key(key) else { return format!("Unknown game `{key}`.") };
                 let track = *sub == "track";
+                let channel = sub_opts.iter().find_map(|o| match o.value {
+                    ResolvedValue::Channel(c) => Some(c.id.get()),
+                    _ => None,
+                });
                 match self.update_guild(gid, |s| {
-                    if track { s.games.insert(key.to_string()); } else { s.games.remove(key); }
+                    if track { s.track(key, channel) } else { s.untrack(key) }
                 }).await {
-                    Ok(()) if track => format!("Now tracking **{label}**: update alerts and daily reset reminders."),
+                    Ok(()) if track => {
+                        let target = match self.guilds.read().unwrap().get(gid).channel_for(key) {
+                            Some(c) => format!("in <#{c}>"),
+                            None => "once you set a channel with `/config channel`".into(),
+                        };
+                        format!("Now tracking **{label}**: update alerts and daily reset reminders, {target}.")
+                    }
                     Ok(()) => format!("Stopped tracking **{label}**."),
                     Err(msg) => msg,
                 }
@@ -1245,12 +1290,18 @@ impl Handler {
                     Some(r) => format!("<@&{r}>"),
                     None => "none".into(),
                 };
-                let games: Vec<&str> = s.games.iter().filter_map(|k| guilds::label_for_key(k)).collect();
+                let games: Vec<String> = s.games.iter().filter_map(|k| {
+                    let label = guilds::label_for_key(k)?;
+                    Some(match s.game_channels.get(k) {
+                        Some(c) => format!("{label} (<#{c}>)"),
+                        None => label.to_string(),
+                    })
+                }).collect();
                 let tracked = if games.is_empty() { "none".to_string() } else { games.join(", ") };
                 let birthdays = match (s.birthdays, s.birthday_channel) {
                     (false, _) => "off".to_string(),
                     (true, Some(id)) => format!("on, in <#{id}>"),
-                    (true, None) => "on, in the alert channel".to_string(),
+                    (true, None) => "on, in each game's channel".to_string(),
                 };
                 format!("**Alert channel:** {channel}\n**Ping role:** {ping}\n**Tracking:** {tracked}\n**Birthdays:** {birthdays}")
             }

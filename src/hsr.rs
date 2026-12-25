@@ -30,10 +30,18 @@ pub struct HsrEntry {
 }
 
 impl Searchable for HsrEntry {
-    fn words(&self) -> &[String] { &self.words }
-    fn haystack(&self) -> &str { &self.haystack }
-    fn name_norm(&self) -> &str { &self.name_norm }
-    fn order(&self) -> u64 { self.order }
+    fn words(&self) -> &[String] {
+        &self.words
+    }
+    fn haystack(&self) -> &str {
+        &self.haystack
+    }
+    fn name_norm(&self) -> &str {
+        &self.name_norm
+    }
+    fn order(&self) -> u64 {
+        self.order
+    }
 }
 
 /// One light cone (weapon) in autocomplete.
@@ -50,10 +58,18 @@ pub struct LightConeEntry {
 }
 
 impl Searchable for LightConeEntry {
-    fn words(&self) -> &[String] { &self.words }
-    fn haystack(&self) -> &str { &self.haystack }
-    fn name_norm(&self) -> &str { &self.name_norm }
-    fn order(&self) -> u64 { self.order }
+    fn words(&self) -> &[String] {
+        &self.words
+    }
+    fn haystack(&self) -> &str {
+        &self.haystack
+    }
+    fn name_norm(&self) -> &str {
+        &self.name_norm
+    }
+    fn order(&self) -> u64 {
+        self.order
+    }
 }
 
 /// Everything the light cone embed shows.
@@ -170,7 +186,9 @@ fn strip_ruby(s: &str) -> String {
 
 /// Builds the character list from the nanoka object (keyed by id).
 fn parse_chars(v: &Value) -> Result<Vec<HsrEntry>> {
-    let obj = v.as_object().context("hsr character list was not a JSON object")?;
+    let obj = v
+        .as_object()
+        .context("hsr character list was not a JSON object")?;
     let mut out = Vec::with_capacity(obj.len());
     for (id, c) in obj {
         let raw_en = st(&c["en"]);
@@ -184,9 +202,15 @@ fn parse_chars(v: &Value) -> Result<Vec<HsrEntry>> {
         let ja_clean = strip_ruby(st(&c["ja"]));
         let zh = strip_ruby(st(&c["zh"]));
         let ko = strip_ruby(st(&c["ko"]));
-        let jp_name = if ja_clean.is_empty() || ja_clean == "{NICKNAME}" { None } else { Some(ja_clean.clone()) };
+        let jp_name = if ja_clean.is_empty() || ja_clean == "{NICKNAME}" {
+            None
+        } else {
+            Some(ja_clean.clone())
+        };
         let rarity = rarity_num(st(&c["rank"]));
-        let order = c["release"].as_u64().unwrap_or_else(|| id.parse().unwrap_or(0));
+        let order = c["release"]
+            .as_u64()
+            .unwrap_or_else(|| id.parse().unwrap_or(0));
         let text = format!("{name} {extra_mc} {ja_clean} {zh} {ko} {path} {element} {rarity}star");
         out.push(HsrEntry {
             id: id.clone(),
@@ -206,7 +230,9 @@ fn parse_chars(v: &Value) -> Result<Vec<HsrEntry>> {
 
 /// Builds the light cone list. Same shape as the character list, with a sort key from rarity and id.
 fn parse_lightcones(v: &Value) -> Result<Vec<LightConeEntry>> {
-    let obj = v.as_object().context("hsr lightcone list was not a JSON object")?;
+    let obj = v
+        .as_object()
+        .context("hsr lightcone list was not a JSON object")?;
     let mut out = Vec::with_capacity(obj.len());
     for (id, lc) in obj {
         let name = strip_ruby(st(&lc["en"]));
@@ -227,7 +253,11 @@ fn parse_lightcones(v: &Value) -> Result<Vec<LightConeEntry>> {
             haystack: normalize(&text),
             name_norm: normalize(&name),
             name,
-            jp_name: if ja_clean.is_empty() { None } else { Some(ja_clean) },
+            jp_name: if ja_clean.is_empty() {
+                None
+            } else {
+                Some(ja_clean)
+            },
             rarity,
             path,
         });
@@ -240,8 +270,12 @@ fn parse_lightcones(v: &Value) -> Result<Vec<LightConeEntry>> {
 pub async fn fetch_index(http: &Client, base: &str) -> Result<HsrIndex> {
     let manifest: Value = http
         .get(format!("{base}/manifest.json"))
-        .send().await?.error_for_status()?
-        .json().await.context("nanoka manifest was not JSON")?;
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await
+        .context("nanoka manifest was not JSON")?;
     let hsr = &manifest["hsr"];
     let version = hsr["live"]
         .as_str()
@@ -252,13 +286,21 @@ pub async fn fetch_index(http: &Client, base: &str) -> Result<HsrIndex> {
 
     let chars_fut = async {
         http.get(format!("{base}/hsr/{version}/character.json"))
-            .send().await?.error_for_status()?
-            .json::<Value>().await.context("hsr character list was not JSON")
+            .send()
+            .await?
+            .error_for_status()?
+            .json::<Value>()
+            .await
+            .context("hsr character list was not JSON")
     };
     let lcs_fut = async {
         http.get(format!("{base}/hsr/{version}/lightcone.json"))
-            .send().await?.error_for_status()?
-            .json::<Value>().await.context("hsr lightcone list was not JSON")
+            .send()
+            .await?
+            .error_for_status()?
+            .json::<Value>()
+            .await
+            .context("hsr lightcone list was not JSON")
     };
     let (chars_res, lcs_res) = tokio::join!(chars_fut, lcs_fut);
     let chars = parse_chars(&chars_res?)?;
@@ -269,7 +311,11 @@ pub async fn fetch_index(http: &Client, base: &str) -> Result<HsrIndex> {
             Vec::new()
         }
     };
-    Ok(HsrIndex { version, chars, lightcones })
+    Ok(HsrIndex {
+        version,
+        chars,
+        lightcones,
+    })
 }
 
 /// Turns HSR's skill text into Discord text. Placeholders look like `#1[i]%`: the number
@@ -317,7 +363,9 @@ impl Formatter {
 
     /// Fills in the placeholders with one set of parameter values (no level comparison).
     fn format(&self, raw: &str, params: &[f64]) -> String {
-        let s = raw.replace("\\n", "\n").replace("{NICKNAME}", "Trailblazer");
+        let s = raw
+            .replace("\\n", "\n")
+            .replace("{NICKNAME}", "Trailblazer");
         let s = self.ruby_re.replace_all(&s, "");
         let s = self.gender_re.replace_all(&s, "$1/$2");
         let s = self.param_re.replace_all(&s, |caps: &regex::Captures| {
@@ -335,7 +383,9 @@ impl Formatter {
     /// Like `format`, but shows "low → high" when a value changes between two levels
     /// (used for light cone superimposition 1 and 5).
     fn format_range(&self, raw: &str, p1: &[f64], p5: &[f64]) -> String {
-        let s = raw.replace("\\n", "\n").replace("{NICKNAME}", "Trailblazer");
+        let s = raw
+            .replace("\\n", "\n")
+            .replace("{NICKNAME}", "Trailblazer");
         let s = self.ruby_re.replace_all(&s, "");
         let s = self.gender_re.replace_all(&s, "$1/$2");
         let s = self.param_re.replace_all(&s, |caps: &regex::Captures| {
@@ -379,7 +429,11 @@ fn params_for_level(skill: &Value, target_level: &str) -> Vec<f64> {
 
 /// Builds the skill icon URL from a raw icon path, keeping only the file name (without extension).
 fn icon_url(base: &str, raw: &str) -> Option<String> {
-    let stem = raw.rsplit('/').next()?.trim_end_matches(".png").trim_end_matches(".webp");
+    let stem = raw
+        .rsplit('/')
+        .next()?
+        .trim_end_matches(".png")
+        .trim_end_matches(".webp");
     if stem.is_empty() {
         None
     } else {
@@ -402,7 +456,10 @@ fn parse_view(base: &str, id: &str, c: &Value, jp_name: Option<String>) -> HsrVi
     let mut major_traces: Vec<(u64, String, String, Option<String>)> = Vec::new();
     if let Some(trees) = c["skill_trees"].as_object() {
         for node in trees.values() {
-            let Some(first) = node.as_object().and_then(|m| m.get("1").or_else(|| m.values().next())) else {
+            let Some(first) = node
+                .as_object()
+                .and_then(|m| m.get("1").or_else(|| m.values().next()))
+            else {
                 continue;
             };
             let pt = first["point_type"].as_u64().unwrap_or(0);
@@ -526,7 +583,11 @@ fn parse_view(base: &str, id: &str, c: &Value, jp_name: Option<String>) -> HsrVi
             if !parts.is_empty() {
                 skills.push(Skill {
                     label: "Memosprite".into(),
-                    name: if mname.is_empty() { "Memosprite Skills".into() } else { mname },
+                    name: if mname.is_empty() {
+                        "Memosprite Skills".into()
+                    } else {
+                        mname
+                    },
                     desc: parts.join("\n\n"),
                     icon: None,
                     meta: String::new(),
@@ -587,7 +648,11 @@ pub async fn fetch_view(
     if r.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(None);
     }
-    let c: Value = r.error_for_status()?.json().await.context("hsr detail was not JSON")?;
+    let c: Value = r
+        .error_for_status()?
+        .json()
+        .await
+        .context("hsr detail was not JSON")?;
     Ok(Some(parse_view(base, id, &c, jp_name)))
 }
 
@@ -599,14 +664,25 @@ fn format_lc_stats(stats: &Value) -> String {
     };
     let lv = s["max_level"].as_u64().unwrap_or(80);
     let step = lv.saturating_sub(1) as f64;
-    let hp = (s["base_hp"].as_f64().unwrap_or(0.0) + s["base_hp_add"].as_f64().unwrap_or(0.0) * step).round() as i64;
-    let atk = (s["base_attack"].as_f64().unwrap_or(0.0) + s["base_attack_add"].as_f64().unwrap_or(0.0) * step).round() as i64;
-    let def = (s["base_defence"].as_f64().unwrap_or(0.0) + s["base_defence_add"].as_f64().unwrap_or(0.0) * step).round() as i64;
+    let hp = (s["base_hp"].as_f64().unwrap_or(0.0)
+        + s["base_hp_add"].as_f64().unwrap_or(0.0) * step)
+        .round() as i64;
+    let atk = (s["base_attack"].as_f64().unwrap_or(0.0)
+        + s["base_attack_add"].as_f64().unwrap_or(0.0) * step)
+        .round() as i64;
+    let def = (s["base_defence"].as_f64().unwrap_or(0.0)
+        + s["base_defence_add"].as_f64().unwrap_or(0.0) * step)
+        .round() as i64;
     format!("Lv.{lv}: **HP {hp}** · **ATK {atk}** · **DEF {def}**")
 }
 
 /// Builds the light cone embed: stats, the superimposition passive (1 vs 5), and lore.
-fn parse_lightcone_view(base: &str, id: &str, lc: &Value, jp_name: Option<String>) -> LightConeView {
+fn parse_lightcone_view(
+    base: &str,
+    id: &str,
+    lc: &Value,
+    jp_name: Option<String>,
+) -> LightConeView {
     let fmt = Formatter::new();
     let name = fmt.clean_plain(st(&lc["name"]));
     let rarity = rarity_num(st(&lc["rarity"]));
@@ -648,7 +724,11 @@ pub async fn fetch_lightcone_view(
     if r.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(None);
     }
-    let lc: Value = r.error_for_status()?.json().await.context("hsr lightcone detail was not JSON")?;
+    let lc: Value = r
+        .error_for_status()?
+        .json()
+        .await
+        .context("hsr lightcone detail was not JSON")?;
     Ok(Some(parse_lightcone_view(base, id, &lc, jp_name)))
 }
 
@@ -666,7 +746,11 @@ mod tests {
             "Deals **240%** ATK DMG and boosts SPD by **12.5** for **3** turns (Bonus)."
         );
         assert_eq!(
-            fmt.format_range("CRIT DMG +#1[i]% for #2[i] turns.", &[0.36, 2.0], &[0.60, 2.0]),
+            fmt.format_range(
+                "CRIT DMG +#1[i]% for #2[i] turns.",
+                &[0.36, 2.0],
+                &[0.60, 2.0]
+            ),
             "CRIT DMG +**36% → 60%** for **2** turns."
         );
     }
@@ -677,7 +761,12 @@ mod tests {
         let http = Client::new();
         let base = "https://static.nanoka.cc";
         let idx = fetch_index(&http, base).await.unwrap();
-        println!("HSR {} -> {} chars, {} lightcones", idx.version, idx.chars.len(), idx.lightcones.len());
+        println!(
+            "HSR {} -> {} chars, {} lightcones",
+            idx.version,
+            idx.chars.len(),
+            idx.lightcones.len()
+        );
         assert!(idx.chars.len() > 70);
         assert!(idx.lightcones.len() > 80);
         for q in ["acheron", "firefly", "stelle", "aglaea", "黄泉", ""] {
@@ -690,19 +779,48 @@ mod tests {
         let raw_tag = Regex::new(r"</?[a-zA-Z_][^>]*>|#\d+\[").unwrap();
         for q in ["acheron", "aglaea", "stelle ice"] {
             let ch = search(&idx.chars, q, 1)[0];
-            let v = fetch_view(&http, base, &idx.version, &ch.id, ch.jp_name.clone()).await.unwrap().unwrap();
-            println!("=== {} ({:?}) | ★{} {} {} | E={} ===", v.name, v.jp_name, v.rarity, v.path, v.element, v.energy);
+            let v = fetch_view(&http, base, &idx.version, &ch.id, ch.jp_name.clone())
+                .await
+                .unwrap()
+                .unwrap();
+            println!(
+                "=== {} ({:?}) | ★{} {} {} | E={} ===",
+                v.name, v.jp_name, v.rarity, v.path, v.element, v.energy
+            );
             assert!(v.skills.len() >= 5);
             for sk in &v.skills {
-                assert!(!raw_tag.is_match(&sk.desc), "raw tag in {} {}: {}", v.name, sk.name, sk.desc);
-                println!("  [{}] {} | {} (len={})", sk.label, sk.name, sk.meta, sk.desc.chars().count());
+                assert!(
+                    !raw_tag.is_match(&sk.desc),
+                    "raw tag in {} {}: {}",
+                    v.name,
+                    sk.name,
+                    sk.desc
+                );
+                println!(
+                    "  [{}] {} | {} (len={})",
+                    sk.label,
+                    sk.name,
+                    sk.meta,
+                    sk.desc.chars().count()
+                );
             }
         }
         let lc = search(&idx.lightcones, "along the passing shore", 1)[0];
-        let lcv = fetch_lightcone_view(&http, base, &idx.version, &lc.id, lc.jp_name.clone()).await.unwrap().unwrap();
-        println!("=== LIGHT CONE {} | ★{} {} | {} ===", lcv.name, lcv.rarity, lcv.path, lcv.stats);
+        let lcv = fetch_lightcone_view(&http, base, &idx.version, &lc.id, lc.jp_name.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        println!(
+            "=== LIGHT CONE {} | ★{} {} | {} ===",
+            lcv.name, lcv.rarity, lcv.path, lcv.stats
+        );
         assert!(!lcv.stats.is_empty());
         assert!(!lcv.passive_desc.is_empty());
-        assert!(!raw_tag.is_match(&lcv.passive_desc), "raw tag in {}: {}", lcv.name, lcv.passive_desc);
+        assert!(
+            !raw_tag.is_match(&lcv.passive_desc),
+            "raw tag in {}: {}",
+            lcv.name,
+            lcv.passive_desc
+        );
     }
 }

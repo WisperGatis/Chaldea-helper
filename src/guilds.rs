@@ -62,6 +62,9 @@ pub struct Settings {
     pub channel: Option<u64>,
     #[serde(default)]
     pub games: BTreeSet<String>,
+    /// Games posted somewhere other than the alert channel: game key to channel.
+    #[serde(default)]
+    pub game_channels: BTreeMap<String, u64>,
     /// Role to mention in this server's alerts.
     #[serde(default)]
     pub ping_role: Option<u64>,
@@ -71,6 +74,27 @@ pub struct Settings {
     /// Channel for birthdays. The alert channel if unset.
     #[serde(default)]
     pub birthday_channel: Option<u64>,
+}
+
+impl Settings {
+    /// Where this game's alerts go: its own channel if it has one, else the alert channel.
+    pub fn channel_for(&self, key: &str) -> Option<u64> {
+        self.game_channels.get(key).copied().or(self.channel)
+    }
+
+    /// Follows a game. `channel` is its own channel; `None` means the alert channel.
+    pub fn track(&mut self, key: &str, channel: Option<u64>) {
+        self.games.insert(key.to_string());
+        match channel {
+            Some(c) => self.game_channels.insert(key.to_string(), c),
+            None => self.game_channels.remove(key),
+        };
+    }
+
+    pub fn untrack(&mut self, key: &str) {
+        self.games.remove(key);
+        self.game_channels.remove(key);
+    }
 }
 
 pub struct Store {
@@ -129,7 +153,7 @@ impl Store {
         self.servers
             .values()
             .filter(|s| s.birthdays && s.games.contains(key))
-            .filter_map(|s| s.birthday_channel.or(s.channel))
+            .filter_map(|s| s.birthday_channel.or_else(|| s.channel_for(key)))
             .collect()
     }
 
@@ -140,7 +164,7 @@ impl Store {
         self.servers
             .values()
             .filter(|s| s.games.contains(key))
-            .filter_map(|s| s.channel.map(|c| (c, s.ping_role)))
+            .filter_map(|s| s.channel_for(key).map(|c| (c, s.ping_role)))
             .collect()
     }
 }
@@ -167,6 +191,27 @@ mod tests {
         store.update(1, |s| s.birthday_channel = Some(101));
         assert_eq!(store.birthday_channels("Umamusume"), vec![101]);
         assert!(store.birthday_channels("Blue Archive").is_empty());
+    }
+
+    #[test]
+    fn a_game_can_have_its_own_channel() {
+        let mut store = Store { path: PathBuf::from("unused.json"), servers: BTreeMap::new() };
+        store.update(1, |s| { s.channel = Some(100); s.track("fgo", None); s.track("nikke", Some(200)); });
+        assert_eq!(store.destinations_for("FGO JP"), vec![(100, None)]);
+        assert_eq!(store.destinations_for("NIKKE"), vec![(200, None)]);
+        // Birthdays follow the game's channel, unless birthdays have their own.
+        store.update(1, |s| s.birthdays = true);
+        assert_eq!(store.birthday_channels("NIKKE"), vec![200]);
+        store.update(1, |s| s.birthday_channel = Some(300));
+        assert_eq!(store.birthday_channels("NIKKE"), vec![300]);
+        // Tracking again without a channel goes back to the alert channel.
+        store.update(1, |s| s.track("nikke", None));
+        assert_eq!(store.destinations_for("NIKKE"), vec![(100, None)]);
+        store.update(1, |s| { s.track("nikke", Some(200)); s.untrack("nikke"); });
+        assert!(store.get(1).game_channels.is_empty());
+        // A game channel works without an alert channel.
+        store.update(2, |s| s.track("uma", Some(400)));
+        assert_eq!(store.destinations_for("Umamusume"), vec![(400, None)]);
     }
 
     #[test]

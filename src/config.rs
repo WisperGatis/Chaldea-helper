@@ -5,6 +5,7 @@ use std::{env, path::PathBuf, time::Duration};
 const DEFAULT_EVENT_GAMES: &str = "fgo,arknights,morimens,genshin,hsr,wuwa,limbus,endfield,bluearchive,azurlane,nikke";
 
 /// One game's daily reset: when it happens and what to tell players to do.
+#[derive(Clone)]
 pub struct ResetGame {
     pub name: &'static str,
     pub secs: u64, // seconds after 00:00 UTC

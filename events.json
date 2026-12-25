@@ -1,15 +1,9 @@
 {
   "games": {
     "arknights": {
-      "fetched_at": 1798037388,
+      "fetched_at": 1798209804,
       "pending": false,
       "events": [
-        {
-          "id": "act21mini",
-          "name": "Bolívar Diagnosed",
-          "start": 1797508800,
-          "end": 1798109999
-        },
         {
           "id": "act9switch",
           "name": "Friendship Sign-In Event",
@@ -24,15 +18,12 @@
         }
       ],
       "announced": [
-        "act21mini",
         "act9switch"
       ],
-      "warned_end": [
-        "act21mini"
-      ]
+      "warned_end": []
     },
     "azurlane": {
-      "fetched_at": 1798037388,
+      "fetched_at": 1798209804,
       "pending": false,
       "events": [
         {
@@ -48,7 +39,7 @@
       "warned_end": []
     },
     "bluearchive": {
-      "fetched_at": 1798037388,
+      "fetched_at": 1798209804,
       "pending": false,
       "events": [
         {
@@ -70,7 +61,7 @@
       "warned_end": []
     },
     "endfield": {
-      "fetched_at": 1798037388,
+      "fetched_at": 1798209804,
       "pending": false,
       "events": [
         {
@@ -86,7 +77,7 @@
       "warned_end": []
     },
     "fgo": {
-      "fetched_at": 1798037388,
+      "fetched_at": 1798209804,
       "pending": false,
       "events": [
         {
@@ -102,7 +93,7 @@
       "warned_end": []
     },
     "genshin": {
-      "fetched_at": 1798037388,
+      "fetched_at": 1798209804,
       "pending": false,
       "events": [
         {
@@ -118,7 +109,7 @@
       "warned_end": []
     },
     "hsr": {
-      "fetched_at": 1798037388,
+      "fetched_at": 1798209804,
       "pending": false,
       "events": [
         {
@@ -141,41 +132,37 @@
       "warned_end": []
     },
     "limbus": {
-      "fetched_at": 1798037388,
+      "fetched_at": 1798209804,
       "pending": false,
       "events": [
         {
-          "id": "Season 8: PUNCTUM@20797-20811",
-          "name": "Season 8: PUNCTUM: Heishou Pack - Si Branch Adept Meursault, Night Drifter of the Drunken Palm Sinclair, Tears of the Tarnished Blood 汚血泣淚 Ishmael",
-          "start": 1796860800,
-          "end": 1798156800
+          "id": "Season 8: PUNCTUM@20811-20825",
+          "name": "Season 8: PUNCTUM: Haute Couture Le Noir B2F Dyehouse Ishmael, TV Special: Christmas Shift Don Quixote",
+          "start": 1798070400,
+          "end": 1799366400
         },
         {
-          "id": "Season 2: Reminiscence@20797-20811",
-          "name": "Season 2: Reminiscence: Everlasting Faust, Ardor Blossom Star Faust, Thoracalgia Faust, Telepole Faust, Hex Nail Faust",
-          "start": 1796860800,
-          "end": 1798156800
+          "id": "Season 2: Reminiscence@20811-20825",
+          "name": "Season 2: Reminiscence: Dimension Shredder Outis, Holiday Outis, Ya Śūnyatā Tad Rūpam Outis",
+          "start": 1798070400,
+          "end": 1799366400
         },
         {
-          "id": "Season 2: Reminiscence@20797-20811",
-          "name": "Season 2: Reminiscence: Heishou Pack - Si Branch Adept Meursault, Night Drifter of the Drunken Palm Sinclair, The Lord of Hongyuan Hong Lu, Drifting Blade of Hongyuan Ryōshū, Family Hierarch Candidate Ishmael, Heishou Pack - You Branch Adept Heathcliff, Heishou Pack - Wu Branch Adept Yi Sang, Heishou Pack - Mao Branch Adept Faust, Heishou Pack - Wei Branch Don Quixote, Heishou Pack - You Branch Sinclair, Heishou Pack - Si Branch Rodion, Heishou Pack - Si Branch Gregor, Heishou Pack - Mao Branch Ryōshū, Heishou Pack - Mao Branch Outis",
-          "start": 1796860800,
-          "end": 1798156800
+          "id": "Season 2: Reminiscence@20811-20825",
+          "name": "Season 2: Reminiscence: The House of Spiders: The Index Nursefather Yi Sang, The Index Proxy - Effloresced E.G.O Procuration Don Quixote, The Index Proselyte:【Paper Slip】Faust",
+          "start": 1798070400,
+          "end": 1799366400
         }
       ],
       "announced": [
-        "Season 8: PUNCTUM@20797-20811",
-        "Season 2: Reminiscence@20797-20811",
-        "Season 2: Reminiscence@20797-20811"
+        "Season 8: PUNCTUM@20811-20825",
+        "Season 2: Reminiscence@20811-20825",
+        "Season 2: Reminiscence@20811-20825"
       ],
-      "warned_end": [
-        "Season 8: PUNCTUM@20797-20811",
-        "Season 2: Reminiscence@20797-20811",
-        "Season 2: Reminiscence@20797-20811"
-      ]
+      "warned_end": []
     },
     "morimens": {
-      "fetched_at": 1798037388,
+      "fetched_at": 1798209804,
       "pending": false,
       "events": [
         {
@@ -247,23 +234,23 @@
       "warned_end": []
     },
     "nikke": {
-      "fetched_at": 1798037388,
+      "fetched_at": 1798209804,
       "pending": false,
       "events": [
         {
-          "id": "Special Recruit@0-20817",
-          "name": "Special Recruit: Quiry: Blind Rudolf",
+          "id": "Special Recruit@0-20818",
+          "name": "Special Recruit: Quiry: Blind Rudolph",
           "start": 0,
-          "end": 1798675200
+          "end": 1798761600
         }
       ],
       "announced": [
-        "Special Recruit@0-20817"
+        "Special Recruit@0-20818"
       ],
       "warned_end": []
     },
     "wuwa": {
-      "fetched_at": 1798037388,
+      "fetched_at": 1798209804,
       "pending": false,
       "events": [],
       "announced": [],
