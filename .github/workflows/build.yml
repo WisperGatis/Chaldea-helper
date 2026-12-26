@@ -16,6 +16,14 @@ jobs:
       - run: rustup update stable && cargo install cargo-audit --locked
       - run: cargo audit
 
+  test:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: rustup update stable
+      # Offline tests only: the ones that need live services are marked #[ignore].
+      - run: cargo test --locked
+
   build:
     strategy:
       fail-fast: false
@@ -56,7 +64,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [test, build]
     runs-on: ubuntu-22.04
     permissions:
       contents: write

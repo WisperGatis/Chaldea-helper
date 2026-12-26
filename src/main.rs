@@ -37,6 +37,7 @@ mod search;
 mod sources;
 mod state;
 mod tierlist;
+mod today;
 mod umamusume;
 mod userspace;
 mod watch;

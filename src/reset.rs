@@ -14,7 +14,7 @@ fn now() -> u64 {
 /// First unix time strictly after `after` that falls on `secs_of_day` UTC.
 /// Works because unix time counts whole days from midnight UTC: `after - after % DAY`
 /// is the start of today, and adding the time-of-day gives today's occurrence.
-fn next_after(after: u64, secs_of_day: u64) -> u64 {
+pub(crate) fn next_after(after: u64, secs_of_day: u64) -> u64 {
     let t = after - after % DAY + secs_of_day;
     // If today's occurrence is not after `after` yet, use tomorrow's.
     if t > after { t } else { t + DAY }
@@ -70,7 +70,7 @@ pub async fn run(cfg: Arc<Config>, dest: Arc<Dest>) {
                 .description(format!("Daily reset <t:{at_reset}:R> (<t:{at_reset}:t> your time). Claim your dailies before then!\n\n{}", game.checklist, at_reset = next_after(at, game.secs)))
                 .colour(0xE5B93C),
         };
-        if let Err(e) = dest.send(game.name, embed).await {
+        if let Err(e) = dest.send_once(game.name, embed).await {
             error!("reset reminder for {} failed: {e:#}", game.name);
         }
     }

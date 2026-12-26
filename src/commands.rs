@@ -1,4 +1,4 @@
-//! Slash commands (gateway): /search (all games), /servant, /nikke, /student, /agent, /bd2, /genshin, /hi3, /hsr, /resonator, /arknights, /endfield, /azurlane, /nte, /detective, /limbus, /morimens, /r1999, /pgr, /uma, /gfl2, /e7, /gbf, /weapon, /tier-list, /patch-notes, /revenue, /silver-palace, /events, /banner, /status and the userspace commands /space, /box, /comp, /comp-save, /comp-edit and /comp-delete.
+//! Slash commands (gateway): /search (all games), /servant, /nikke, /student, /agent, /bd2, /genshin, /hi3, /hsr, /resonator, /arknights, /endfield, /azurlane, /nte, /detective, /limbus, /morimens, /r1999, /pgr, /uma, /gfl2, /e7, /gbf, /weapon, /tier-list, /patch-notes, /revenue, /silver-palace, /events, /today, /banner, /status and the userspace commands /space, /box, /comp, /comp-save, /comp-edit and /comp-delete.
 use crate::arknights::{ArknightsEntry, ArknightsView};
 use crate::atlas::{self, Ability, ServantEntry, ServantView};
 use crate::azurlane::{AzurLaneIndex, EquipView, ShipView};
@@ -27,7 +27,8 @@ use crate::umamusume::{UmaCharView, UmaIndex, UmaSupportView};
 use crate::wuwa::{self, WeaponView, WuwaIndex, WuwaView};
 use crate::zzz::{self, AgentView, WEngineView, ZzzIndex};
 use serenity::all::*;
-use std::{path::PathBuf, sync::{Arc, RwLock}};
+use crate::today::{Codes, GameToday};
+use std::{collections::{BTreeMap, BTreeSet}, path::PathBuf, sync::{Arc, RwLock}};
 use tracing::{info, warn};
 
 /// Every list `/search` covers, as (lookup key, label shown in its dropdown). Keys match `Handler::lookup`.
@@ -741,6 +742,13 @@ impl EventHandler for Handler {
         let events_cmd = CreateCommand::new("events")
             .description("Events and banner periods running right now, by game")
             .add_option(events_game);
+        let mut today_game = CreateCommandOption::new(CommandOptionType::String, "game", "Only show this game").required(false);
+        for (key, label) in crate::guilds::GAMES {
+            today_game = today_game.add_string_choice(label, key);
+        }
+        let today_cmd = CreateCommand::new("today")
+            .description("Resets, events ending soon, codes and birthdays for your games")
+            .add_option(today_game);
         let mut watch_game =
             CreateCommandOption::new(CommandOptionType::String, "game", "Game to watch")
                 .required(true);
@@ -886,7 +894,7 @@ impl EventHandler for Handler {
                 cmd, nikke_cmd, student_cmd, agent_cmd, bd2_cmd, genshin_cmd, hi3_cmd, hsr_cmd, resonator_cmd,
                 arknights_cmd, endfield_cmd, azurlane_cmd, nte_cmd, detective_cmd, limbus_cmd, r1999_cmd, ptn_cmd, pgr_cmd,
                 uma_cmd, gfl2_cmd, e7_cmd, gbf_cmd, morimens_cmd, weapon_cmd, search_cmd, tierlist_cmd, patch_cmd, revenue_cmd, silver_cmd, config_cmd, redeem_cmd,
-                events_cmd, watch_cmd, banner_cmd, status_cmd, space_cmd, box_cmd, comp_cmd, comp_save_cmd, comp_delete_cmd, comp_edit_cmd,
+                events_cmd, today_cmd, watch_cmd, banner_cmd, status_cmd, space_cmd, box_cmd, comp_cmd, comp_save_cmd, comp_delete_cmd, comp_edit_cmd,
             ],
         )
         .await
@@ -1052,6 +1060,20 @@ impl EventHandler for Handler {
                     warn!("events reply failed: {e:#}");
                 }
             }
+            // /today may fetch several code feeds, so it is deferred. It is about one user, so private.
+            Interaction::Command(cmd) if cmd.data.name == "today" => {
+                let defer = CreateInteractionResponseMessage::new().ephemeral(true);
+                if cmd.create_response(&ctx.http, CreateInteractionResponse::Defer(defer)).await.is_err() {
+                    return;
+                }
+                let edit = match self.today(&cmd).await {
+                    Ok(embed) => EditInteractionResponse::new().embed(embed),
+                    Err(msg) => EditInteractionResponse::new().content(msg),
+                };
+                if let Err(e) = cmd.edit_response(&ctx.http, edit.allowed_mentions(no_pings())).await {
+                    warn!("today reply failed: {e:#}");
+                }
+            }
             Interaction::Command(cmd) if cmd.data.name == "watch" => {
                 let defer = CreateInteractionResponseMessage::new().ephemeral(true);
                 if cmd
@@ -1192,6 +1214,64 @@ impl Handler {
         })?;
         let seen = self.codes.read().unwrap().seen();
         Ok(codes::command_embed(game, &list, &seen, codes::now()))
+    }
+
+    /// Builds the `/today` reply for the asked game, else the user's `/watch` games, else the
+    /// server's tracked games.
+    async fn today(&self, cmd: &CommandInteraction) -> Result<CreateEmbed, String> {
+        let asked = str_opt(&cmd.data.options(), "game").map(str::to_string);
+        let watched = self.watches.lock().await.games_of(cmd.user.id.get());
+        let (keys, source) = if let Some(key) = asked {
+            (BTreeSet::from([key]), "One game")
+        } else if !watched.is_empty() {
+            (watched, "Your /watch games")
+        } else {
+            let tracked = cmd.guild_id.map(|g| self.guilds.read().unwrap().get(g.get()).games).unwrap_or_default();
+            (tracked, "Games this server tracks · Use /watch add to choose your own")
+        };
+        if keys.is_empty() {
+            return Err("I don't know which games you play yet. Add some with `/watch add`, or pick one with `/today game:`.".into());
+        }
+
+        // Fetch the code lists side by side, so one slow source doesn't delay the others.
+        let mut fetches = tokio::task::JoinSet::new();
+        for game in codes::GAMES.iter().filter(|g| keys.contains(g.key)) {
+            let (http, nikke_api) = (self.http.clone(), self.nikke_api.clone());
+            fetches.spawn(async move {
+                let result = tokio::time::timeout(std::time::Duration::from_secs(10), codes::fetch(game, &nikke_api, &http)).await;
+                (game, result.ok().and_then(Result::ok))
+            });
+        }
+        let seen = self.codes.read().unwrap().seen();
+        let mut codes_by_game = BTreeMap::new();
+        while let Some(joined) = fetches.join_next().await {
+            let Ok((game, list)) = joined else { continue };
+            let codes = match list {
+                None => Codes::Unavailable,
+                Some(list) => {
+                    let fresh: Vec<&str> = codes::fresh_codes(game, &list, &seen, codes::now()).iter().map(|c| c.code.as_str()).collect();
+                    let older = list.iter().filter(|c| c.active && !fresh.contains(&c.code.as_str())).map(|c| c.code.as_str());
+                    Codes::Active(fresh.iter().copied().chain(older).map(String::from).collect())
+                }
+            };
+            codes_by_game.insert(game.key, codes);
+        }
+
+        let cache = crate::events::EventCache::read(&self.events_path).await;
+        let birthdays = crate::birthdays::Sources { students: self.students.clone(), uma: self.uma.clone(), detectives: self.detectives.clone() };
+        let now = crate::events::now();
+        let games: Vec<GameToday> = crate::guilds::GAMES
+            .iter()
+            .filter(|(key, _)| keys.contains(*key))
+            .map(|&(key, label)| GameToday {
+                key,
+                next_reset: self.reset_games.iter().find(|g| g.name == label).map(|g| crate::reset::next_after(now as u64, g.secs) as i64),
+                events: cache.games.get(key).map(|g| g.events.clone()).unwrap_or_default(),
+                codes: codes_by_game.remove(key).unwrap_or(Codes::None),
+                birthdays: birthdays.names_today(key),
+            })
+            .collect();
+        Ok(crate::today::embed(&games, now, source))
     }
 
     /// Handles `/config channel|track|untrack|ping|show|birthdays` and returns the text to show the admin.

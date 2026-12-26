@@ -11,7 +11,7 @@ use serenity::{
     model::id::UserId,
 };
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -181,6 +181,13 @@ impl Store {
         } else {
             format!("You aren't watching {game}.")
         }
+    }
+
+    /// Every game the user has an event or reset subscription for.
+    pub fn games_of(&self, user: u64) -> BTreeSet<String> {
+        let events = self.users.get(&user).into_iter().flat_map(|g| g.keys());
+        let resets = self.resets.get(&user).into_iter().flat_map(|g| g.keys());
+        events.chain(resets).cloned().collect()
     }
 
     pub fn list(&self, user: u64) -> String {

@@ -24,6 +24,8 @@ Each server can choose where its alerts go and which games it follows, without t
 
 A game has one channel per server, and several games can share one. The ping role is the same in every channel.
 
+If Discord or the network fails while an alert is going out, the bot tries the channels that missed it again after 30 seconds, 2 minutes and 10 minutes. These retries are lost if the bot restarts. A channel Discord refuses (deleted, or missing permission) is not retried.
+
 Settings are saved in `guilds.json`, next to `state.json`. The bot needs permission to send messages and embeds in the chosen channel. To ping a role that isn't set to "allow anyone to @mention", the bot also needs the "Mention @everyone, @here and All Roles" permission in that channel. Alerts still depend on the bot's own switches: a game that is turned off in `.env` (for example `NIKKE_CHECK=false` or `RESET_GAMES` without `nikke`) won't be sent to any server.
 
 ## Character birthdays
@@ -33,6 +35,10 @@ Off by default. `/config birthdays enabled:True` posts the day's birthdays for t
 Games: **Blue Archive** (SchaleDB), **Umamusume** and **Silver Palace** (for the characters whose birthday the data lists). NIKKE is not included: its data source has no birthdays.
 
 A day is a Japan calendar day, so posts go out from 15:00 UTC. If you turn birthdays on after that day's post, the first one comes the next day. 29 February birthdays are posted on the 28th in other years. Needs `ENABLE_COMMANDS` (on by default). The days already posted are saved in `birthdays.json`, next to `state.json`.
+
+## `/today`
+
+One private summary of your games: the next daily reset (FGO JP, NIKKE, Morimens), events ending within 48 hours or starting within 24, active redeem codes and today's birthdays. It covers the games you follow with `/watch`. If you follow none, it uses the games the server tracks. Add `game` to see just one. A game only shows what the bot has data for, and a long list is cut to fit one message.
 
 ## `/watch` — personal event and reset reminders
 
@@ -132,7 +138,7 @@ cp .env.example .env   # then edit it
 | `FGO_BUNDLE_ID`, `FGO_STORE_COUNTRY` | no | Default `com.aniplex.fategrandorder` and `jp` |
 | `CHECK_INTERVAL_HOURS` | no | Default `3` (decimals OK) |
 | `ATLAS_CHECK` | no | Default `true` |
-| `ENABLE_COMMANDS` | no | Default `true`. Enables `/search`, `/ptn`, `/servant`, `/nikke`, `/student`, `/agent`, `/bd2`, `/genshin`, `/hi3`, `/hsr`, `/resonator`, `/arknights`, `/endfield`, `/azurlane`, `/nte`, `/detective`, `/morimens`, `/weapon`, `/tier-list`, `/patch-notes`, `/revenue`, `/events` and `/config` (keeps a gateway connection open) |
+| `ENABLE_COMMANDS` | no | Default `true`. Enables `/search`, `/ptn`, `/servant`, `/nikke`, `/student`, `/agent`, `/bd2`, `/genshin`, `/hi3`, `/hsr`, `/resonator`, `/arknights`, `/endfield`, `/azurlane`, `/nte`, `/detective`, `/morimens`, `/weapon`, `/tier-list`, `/patch-notes`, `/revenue`, `/events`, `/today` and `/config` (keeps a gateway connection open) |
 | `NIKKE_CHECK` | no | Default `true` |
 | `MORIMENS_CHECK`, `MORIMENS_BUNDLE_ID`, `MORIMENS_STORE_COUNTRY` | no | Default `true`, `com.qookkagames.z1.hk` and `us` |
 | `SILVER_PALACE_CHECK`, `SILVER_PALACE_BUNDLE_ID`, `SILVER_PALACE_STORE_COUNTRY` | no | Default `true`, `com.elementagames.silverpalace.apple` and `us` |

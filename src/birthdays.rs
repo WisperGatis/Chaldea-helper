@@ -103,6 +103,14 @@ impl Sources {
     }
 }
 
+impl Sources {
+    /// Names of one game's characters with a birthday today (Japan calendar day).
+    pub fn names_today(&self, game: &str) -> Vec<String> {
+        let today = japan_day(SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()));
+        on_day(self.all(game), today).into_iter().map(|c| c.name).collect()
+    }
+}
+
 /// The characters whose birthday is on this day, each name once.
 fn on_day(all: Vec<(String, String, Option<String>)>, day_number: i64) -> Vec<Character> {
     let mut seen = BTreeSet::new();

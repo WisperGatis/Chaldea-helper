@@ -7,12 +7,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ```bash
 cargo build --release                 # binary: target/release/chaldea-helper
 cargo run --release                   # needs only DISCORD_TOKEN; reads ./.env if present
-cargo test                            # offline unit tests (only reset.rs has one today)
+cargo test                            # offline unit tests
 cargo test next_reset_is_strictly_after_and_on_time   # single test, by name substring
 cargo test -- --ignored --nocapture   # network tests (live Atlas Academy / iTunes), run on demand
 ```
 
-No clippy/rustfmt step is configured in CI. CI (`.github/workflows/build.yml`) builds five targets on every push; tags `v*` also publish a GitHub Release.
+No clippy/rustfmt step is configured in CI. CI (`.github/workflows/build.yml`) runs `cargo audit` and `cargo test --locked` and builds five targets on every push; tags `v*` also publish a GitHub Release, once the tests and builds pass.
 
 Cross-compiling for the Pi targets needs the GNU cross linkers, which are already set in `.cargo/config.toml`. Targets are `aarch64-unknown-linux-gnu` and `armv7-unknown-linux-gnueabihf`.
 
@@ -29,7 +29,7 @@ The crate is a single binary, a Discord bot with no library target. `src/main.rs
 
 Shared pieces:
 - `config.rs` is the only place env vars are read. It includes a small `.env` parser where real environment variables win. It requires only `DISCORD_TOKEN`. `DISCORD_CHANNEL_ID` and `DISCORD_DM_USER_IDS` are optional operator extras.
-- `notify.rs` (`Dest`) delivers an embed to the env channel, the env DM recipients, and every server channel in `guilds.rs` that follows the game. `send(game, embed)` returns `Err` only when every env destination failed, which is what triggers the retry above. Server channels are best-effort.
+- `notify.rs` (`Dest`) delivers an embed to the env channel, the env DM recipients, and every server channel in `guilds.rs` that follows the game. `send(game, embed)` returns `Err` only when nothing was delivered, which is what triggers the retry above (a server channel Discord refuses, e.g. 403, doesn't count). Otherwise destinations that failed with a network error, 429 or 5xx are retried alone, in memory. Use `send_once` if the caller won't send again.
 - `codes.rs` polls the NIKKE redeem-code feed (`nikke-api.pages.dev/api/codes`) every interval, announces newly active codes, and remembers them in `codes.json`. `/redeem-code` reads the same memory.
 - `guilds.rs` holds per-server `/config` settings (alert channel, ping role, tracked games) in `guilds.json` next to `state.json`. `guild_delete` and `ready` prune servers the bot left.
 
