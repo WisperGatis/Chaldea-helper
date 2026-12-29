@@ -1,8 +1,4 @@
-<<<<<<< HEAD
-//! Slash commands (gateway): /search (all games), /servant, /materials, /nikke, /student, /agent, /bd2, /genshin, /hi3, /hsr, /resonator, /arknights, /endfield, /azurlane, /nte, /detective, /limbus, /morimens, /r1999, /pgr, /uma, /gfl2, /e7, /gbf, /weapon, /tier-list, /patch-notes, /revenue, /silver-palace, /events, /today, /banner, /status and the userspace commands /space, /box, /comp, /comp-save, /comp-edit and /comp-delete.
-=======
-//! Slash commands (gateway): /search (all games), /servant, /nikke, /student, /agent, /bd2, /genshin, /hi3, /hsr, /resonator, /arknights, /endfield, /azurlane, /nte, /detective, /limbus, /morimens, /r1999, /pgr, /uma, /gfl2, /e7, /gbf, /weapon, /tier-list, /patch-notes, /revenue, /silver-palace, /events, /today, /banner, /status and the userspace commands /space, /box, /comp, /comp-save, /comp-edit, /comp-delete and /pity.
->>>>>>> ef7989f42de8d93312b33d28659465d5356acd8c
+//! Slash commands (gateway): /search (all games), /servant, /materials, /nikke, /student, /agent, /bd2, /genshin, /hi3, /hsr, /resonator, /arknights, /endfield, /azurlane, /nte, /detective, /limbus, /morimens, /r1999, /pgr, /uma, /gfl2, /e7, /gbf, /weapon, /tier-list, /patch-notes, /revenue, /silver-palace, /events, /today, /banner, /status and the userspace commands /space, /box, /comp, /comp-save, /comp-edit, /comp-delete and /pity.
 use crate::arknights::{ArknightsEntry, ArknightsView};
 use crate::atlas::{self, Ability, ServantEntry, ServantView};
 use crate::materials;
