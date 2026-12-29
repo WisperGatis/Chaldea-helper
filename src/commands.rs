@@ -1,4 +1,8 @@
+<<<<<<< HEAD
 //! Slash commands (gateway): /search (all games), /servant, /materials, /nikke, /student, /agent, /bd2, /genshin, /hi3, /hsr, /resonator, /arknights, /endfield, /azurlane, /nte, /detective, /limbus, /morimens, /r1999, /pgr, /uma, /gfl2, /e7, /gbf, /weapon, /tier-list, /patch-notes, /revenue, /silver-palace, /events, /today, /banner, /status and the userspace commands /space, /box, /comp, /comp-save, /comp-edit and /comp-delete.
+=======
+//! Slash commands (gateway): /search (all games), /servant, /nikke, /student, /agent, /bd2, /genshin, /hi3, /hsr, /resonator, /arknights, /endfield, /azurlane, /nte, /detective, /limbus, /morimens, /r1999, /pgr, /uma, /gfl2, /e7, /gbf, /weapon, /tier-list, /patch-notes, /revenue, /silver-palace, /events, /today, /banner, /status and the userspace commands /space, /box, /comp, /comp-save, /comp-edit, /comp-delete and /pity.
+>>>>>>> ef7989f42de8d93312b33d28659465d5356acd8c
 use crate::arknights::{ArknightsEntry, ArknightsView};
 use crate::atlas::{self, Ability, ServantEntry, ServantView};
 use crate::materials;
@@ -250,6 +254,41 @@ fn comp_list_text(owner: &str, space: &crate::userspace::Space, game: Option<&st
 /// Discord allows 25 options in one select menu, so a longer list is shown a page at a time.
 const COMP_MENU_PAGE: usize = 25;
 
+/// The game and banner options every `/pity` subcommand but `show` takes.
+fn pity_options(sub: CreateCommandOption) -> CreateCommandOption {
+    let mut game = CreateCommandOption::new(CommandOptionType::String, "game", "Game").required(true);
+    for (key, label) in crate::userspace::GAMES {
+        if crate::pity::GAMES.contains(&key) {
+            game = game.add_string_choice(label, key);
+        }
+    }
+    let mut banner = CreateCommandOption::new(CommandOptionType::String, "banner", "Banner type").required(true);
+    for (key, label) in crate::pity::BANNERS {
+        banner = banner.add_string_choice(label, key);
+    }
+    sub.add_sub_option(game).add_sub_option(banner)
+}
+
+/// `/pity show`: every counter the user has logged, grouped by game.
+fn pity_text(space: &crate::userspace::Space) -> String {
+    let mut out = Vec::new();
+    for (key, label) in crate::userspace::GAMES {
+        let lines: Vec<String> = crate::pity::BANNERS
+            .iter()
+            .filter(|(banner, _)| space.games.get(key).is_some_and(|b| b.pity.contains_key(*banner)))
+            .map(|(banner, _)| crate::pity::describe(key, banner, space.pity(key, banner)))
+            .collect();
+        if !lines.is_empty() {
+            out.push(format!("__{label}__\n{}", lines.join("\n")));
+        }
+    }
+    if out.is_empty() {
+        "No pity counters yet. Start one with `/pity set` or `/pity add`.".to_string()
+    } else {
+        out.join("\n\n")
+    }
+}
+
 /// Every comp the owner has, as (game key, game label, name): games in `userspace::GAMES` order, names sorted.
 /// `game` narrows the list to one game.
 fn comp_entries(space: &crate::userspace::Space, game: Option<&str>) -> Vec<(&'static str, &'static str, String)> {
@@ -319,8 +358,10 @@ fn space_summary(space: &crate::userspace::Space) -> String {
         .iter()
         .filter_map(|(key, label)| {
             let b = space.games.get(*key)?;
-            (!b.characters.is_empty() || !b.comps.is_empty())
-                .then(|| format!("**{label}:** {} character{}, {} comp{}", b.characters.len(), plural(b.characters.len()), b.comps.len(), plural(b.comps.len())))
+            (!b.characters.is_empty() || !b.comps.is_empty() || !b.pity.is_empty()).then(|| {
+                let pity = if b.pity.is_empty() { String::new() } else { format!(", {} pity counter{}", b.pity.len(), plural(b.pity.len())) };
+                format!("**{label}:** {} character{}, {} comp{}{pity}", b.characters.len(), plural(b.characters.len()), b.comps.len(), plural(b.comps.len()))
+            })
         })
         .collect();
     if lines.is_empty() {
@@ -866,6 +907,26 @@ impl EventHandler for Handler {
             .add_option(CreateCommandOption::new(CommandOptionType::String, "units", "New units, separated by commas. Replaces all of the units").required(false).set_autocomplete(true))
             .add_option(CreateCommandOption::new(CommandOptionType::String, "note", "New note").required(false))
             .add_option(CreateCommandOption::new(CommandOptionType::Boolean, "clear_note", "Set to true to remove the note").required(false));
+        let count = |name: &str, about: &str, min: u64| {
+            CreateCommandOption::new(CommandOptionType::Integer, name, about).min_int_value(min).max_int_value(89)
+        };
+        let pity_cmd = CreateCommand::new("pity")
+            .description("Track your pulls toward pity (Genshin, HSR, ZZZ)")
+            .add_option(
+                pity_options(CreateCommandOption::new(CommandOptionType::SubCommand, "add", "Log pulls that gave no 5★ / S-Rank"))
+                    .add_sub_option(count("pulls", "How many pulls", 1).required(true)),
+            )
+            .add_option(
+                pity_options(CreateCommandOption::new(CommandOptionType::SubCommand, "five-star", "Log a 5★ / S-Rank, which restarts the count"))
+                    .add_sub_option(CreateCommandOption::new(CommandOptionType::Boolean, "featured", "Was it the featured one? Needed except on Standard"))
+                    .add_sub_option(count("pulls_after", "Pulls you made after it (default 0)", 0)),
+            )
+            .add_option(
+                pity_options(CreateCommandOption::new(CommandOptionType::SubCommand, "set", "Start or correct a counter"))
+                    .add_sub_option(count("pulls", "Pulls since your last 5★ / S-Rank", 0).required(true))
+                    .add_sub_option(CreateCommandOption::new(CommandOptionType::Boolean, "guaranteed", "Is the featured one guaranteed next?")),
+            )
+            .add_option(CreateCommandOption::new(CommandOptionType::SubCommand, "show", "Show your pity counters"));
         let status_cmd = CreateCommand::new("status")
             .description("Health of the bot's data sources: last success and recent failures");
         let banner_cmd = CreateCommand::new("banner")
@@ -912,7 +973,7 @@ impl EventHandler for Handler {
                 cmd, materials_cmd, nikke_cmd, student_cmd, agent_cmd, bd2_cmd, genshin_cmd, hi3_cmd, hsr_cmd, resonator_cmd,
                 arknights_cmd, endfield_cmd, azurlane_cmd, nte_cmd, detective_cmd, limbus_cmd, r1999_cmd, ptn_cmd, pgr_cmd,
                 uma_cmd, gfl2_cmd, e7_cmd, gbf_cmd, morimens_cmd, weapon_cmd, search_cmd, tierlist_cmd, patch_cmd, revenue_cmd, silver_cmd, config_cmd, redeem_cmd,
-                events_cmd, today_cmd, watch_cmd, banner_cmd, status_cmd, space_cmd, box_cmd, comp_cmd, comp_save_cmd, comp_delete_cmd, comp_edit_cmd,
+                events_cmd, today_cmd, watch_cmd, banner_cmd, status_cmd, space_cmd, box_cmd, comp_cmd, comp_save_cmd, comp_delete_cmd, comp_edit_cmd, pity_cmd,
             ],
         )
         .await
@@ -1025,7 +1086,7 @@ impl EventHandler for Handler {
                 }
             }
             // Userspace commands. `/comp` replies publicly so a shared comp is visible; the rest are private.
-            Interaction::Command(cmd) if matches!(cmd.data.name.as_str(), "space" | "box" | "comp" | "comp-save" | "comp-delete" | "comp-edit") => {
+            Interaction::Command(cmd) if matches!(cmd.data.name.as_str(), "space" | "box" | "comp" | "comp-save" | "comp-delete" | "comp-edit" | "pity") => {
                 let defer = CreateInteractionResponseMessage::new().ephemeral(cmd.data.name != "comp");
                 if cmd.create_response(&ctx.http, CreateInteractionResponse::Defer(defer)).await.is_err() {
                     return;
@@ -1471,7 +1532,7 @@ impl Handler {
         }
     }
 
-    /// The reply for `/space`, `/box`, `/comp`, `/comp-save`, `/comp-edit` and `/comp-delete`.
+    /// The reply for `/space`, `/box`, `/comp`, `/comp-save`, `/comp-edit`, `/comp-delete` and `/pity`.
     async fn userspace_reply(&self, cmd: &CommandInteraction) -> EditInteractionResponse {
         use crate::userspace::{self, Space};
         let me = cmd.user.id.get();
@@ -1577,6 +1638,44 @@ impl Handler {
                     }
                 }
             }
+            "pity" => {
+                let Some(ResolvedOption { name: sub, value: ResolvedValue::SubCommand(sub_opts), .. }) = options.first() else {
+                    return say("Pick `add`, `five-star`, `set` or `show`.");
+                };
+                if *sub == "show" {
+                    let space = self.spaces.read().unwrap().get(me);
+                    return say(pity_text(&space));
+                }
+                let game = str_opt(sub_opts, "game").unwrap_or("");
+                let banner = str_opt(sub_opts, "banner").unwrap_or("");
+                let label = match userspace::validate_game(game) {
+                    Ok(l) => l,
+                    Err(msg) => return say(msg),
+                };
+                let number = |name: &str| {
+                    sub_opts.iter().find_map(|o| match o.value {
+                        ResolvedValue::Integer(n) if o.name == name => u32::try_from(n).ok(),
+                        _ => None,
+                    })
+                };
+                let flag = |name: &str| {
+                    sub_opts.iter().find_map(|o| match o.value {
+                        ResolvedValue::Boolean(b) if o.name == name => Some(b),
+                        _ => None,
+                    })
+                };
+                let result = self
+                    .spaces_update(me, |s| match *sub {
+                        "add" => s.add_pulls(game, banner, number("pulls").unwrap_or(0)),
+                        "five-star" => s.log_five_star(game, banner, flag("featured"), number("pulls_after").unwrap_or(0)),
+                        _ => s.set_pity(game, banner, number("pulls").unwrap_or(0), flag("guaranteed")),
+                    })
+                    .await;
+                match result {
+                    Ok(Ok(p)) => say(format!("__{label}__\n{}", crate::pity::describe(game, banner, p))),
+                    Ok(Err(msg)) | Err(msg) => say(msg),
+                }
+            }
             "space" => {
                 let Some(ResolvedOption { name: sub, value: ResolvedValue::SubCommand(sub_opts), .. }) = options.first() else {
                     return say("Pick `show`, `export`, `import` or `reset`.");
@@ -1618,11 +1717,13 @@ impl Handler {
                         };
                         match self.spaces_update(me, |s| s.merge(imported)).await {
                             Ok(r) => say(format!(
-                                "Imported: {} character{} and {} comp{} added. {} comp{} already existed and were kept as they were.",
+                                "Imported: {} character{}, {} comp{} and {} pity counter{} added. {} comp{} already existed and were kept as they were.",
                                 r.characters_added,
                                 plural(r.characters_added),
                                 r.comps_added,
                                 plural(r.comps_added),
+                                r.pity_added,
+                                plural(r.pity_added),
                                 r.comps_skipped,
                                 plural(r.comps_skipped),
                             )),

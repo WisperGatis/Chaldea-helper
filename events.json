@@ -1,7 +1,7 @@
 {
   "games": {
     "arknights": {
-      "fetched_at": 1798477250,
+      "fetched_at": 1798565356,
       "pending": false,
       "events": [
         {
@@ -17,7 +17,7 @@
       "warned_end": []
     },
     "azurlane": {
-      "fetched_at": 1798477250,
+      "fetched_at": 1798565356,
       "pending": false,
       "events": [
         {
@@ -33,7 +33,7 @@
       "warned_end": []
     },
     "bluearchive": {
-      "fetched_at": 1798477250,
+      "fetched_at": 1798565356,
       "pending": false,
       "events": [
         {
@@ -55,7 +55,7 @@
       "warned_end": []
     },
     "endfield": {
-      "fetched_at": 1798477250,
+      "fetched_at": 1798565356,
       "pending": false,
       "events": [
         {
@@ -71,7 +71,7 @@
       "warned_end": []
     },
     "fgo": {
-      "fetched_at": 1798477250,
+      "fetched_at": 1798550752,
       "pending": false,
       "events": [
         {
@@ -87,7 +87,7 @@
       "warned_end": []
     },
     "genshin": {
-      "fetched_at": 1798477250,
+      "fetched_at": 1798565356,
       "pending": false,
       "events": [
         {
@@ -103,7 +103,7 @@
       "warned_end": []
     },
     "hsr": {
-      "fetched_at": 1798477250,
+      "fetched_at": 1798565356,
       "pending": false,
       "events": [
         {
@@ -126,7 +126,7 @@
       "warned_end": []
     },
     "limbus": {
-      "fetched_at": 1798477250,
+      "fetched_at": 1798565356,
       "pending": false,
       "events": [
         {
@@ -156,7 +156,7 @@
       "warned_end": []
     },
     "morimens": {
-      "fetched_at": 1798477250,
+      "fetched_at": 1798565356,
       "pending": false,
       "events": [
         {
@@ -228,7 +228,7 @@
       "warned_end": []
     },
     "nikke": {
-      "fetched_at": 1798477250,
+      "fetched_at": 1798565356,
       "pending": false,
       "events": [
         {
@@ -244,7 +244,7 @@
       "warned_end": []
     },
     "wuwa": {
-      "fetched_at": 1798477250,
+      "fetched_at": 1798565356,
       "pending": false,
       "events": [],
       "announced": [],

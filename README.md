@@ -320,6 +320,17 @@ The data comes from each game's community wiki, read through the wiki's own API 
 
 Not offered: Zenless Zone Zero, Honkai Impact 3rd, NIKKE, Arknights, FGO and the other games. I checked their wikis, and none has a dated list of current banners that the bot can read.
 
+## `/pity` — pull counter
+
+Track pulls toward pity in Genshin Impact, Honkai: Star Rail and Zenless Zone Zero. Entry is manual, and replies are private. The character (Agent), weapon (Light Cone, W-Engine) and standard banners each have their own counter.
+
+- **`/pity set <game> <banner> <pulls> [guaranteed]`** — start a counter from your in-game history, or fix a mistake.
+- **`/pity add <game> <banner> <pulls>`** — log pulls that gave no 5★ / S-Rank.
+- **`/pity five-star <game> <banner> [featured] [pulls_after]`** — log a 5★ / S-Rank. `featured` is needed except on the standard banner. `pulls_after` counts the pulls left over from the same batch.
+- **`/pity show`** — every counter, with the pulls left to hard pity and whether the featured one is guaranteed.
+
+Hard pity is 90 pulls on the character and standard banners and 80 on the weapon banner. Soft pity isn't shown, since its starting point is a community estimate. In Genshin's weapon banner, "featured" means your Epitomized Path weapon, and the guarantee ends with the banner. Other banner types (Chronicled Wish, Bangboo and the like) aren't tracked. Counters are part of your userspace, so `/space export`, `import` and `reset` include them.
+
 ## Userspace: `/box`, `/comp`, `/space`
 
 Each user keeps their own box of characters and their comps (teams) per game. Entry is manual, and the data is saved in `userspace.json`, next to `state.json`, keyed by Discord user id.
