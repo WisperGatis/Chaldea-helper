@@ -3,6 +3,7 @@
 //! Entry is manual. `/space export` writes a backup file and `/space import` merges one in, so a
 //! user who loses their Discord account can rebuild on a new one. Data lives in `userspace.json`,
 //! next to `state.json`, keyed by Discord user id.
+use crate::pity::{hard_pity, Pity};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::{Path, PathBuf}};
@@ -33,6 +34,9 @@ pub struct GameBox {
     pub characters: Vec<String>,
     #[serde(default)]
     pub comps: BTreeMap<String, Comp>,
+    /// `/pity` counters, by banner key.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pity: BTreeMap<String, Pity>,
 }
 
 /// A saved team: its units in order, and an optional note.
@@ -64,6 +68,8 @@ pub struct ImportReport {
     pub comps_added: usize,
     /// Comps skipped because a comp with that name already exists for the game.
     pub comps_skipped: usize,
+    /// Pity counters taken from the backup. Counters you already have are kept.
+    pub pity_added: usize,
 }
 
 /// The game's label, or an error message listing the keys.
@@ -294,6 +300,12 @@ impl Space {
                     report.comps_skipped += 1;
                 }
             }
+            for (banner, pity) in theirs.pity {
+                if let std::collections::btree_map::Entry::Vacant(slot) = mine.pity.entry(banner) {
+                    slot.insert(pity);
+                    report.pity_added += 1;
+                }
+            }
         }
         report
     }
@@ -331,6 +343,12 @@ pub fn parse_import(bytes: &[u8]) -> Result<Space, String> {
         for (name, comp) in b.comps {
             let (name, units, note) = check_comp(&name, comp.units, comp.note)?;
             clean.comps.insert(name, Comp { units, note });
+        }
+        for (banner, pity) in b.pity {
+            if !hard_pity(&key, &banner).is_some_and(|hard| pity.pulls < hard) {
+                return Err(format!("This backup has a pity counter that doesn't fit ({key} {banner})."));
+            }
+            clean.pity.insert(banner, pity);
         }
         space.games.insert(key, clean);
     }
@@ -467,8 +485,23 @@ mod tests {
         theirs.save_comp("fgo", "main", units(&["Artoria"]), None).unwrap();
         theirs.save_comp("fgo", "Extra", units(&["Gilgamesh"]), None).unwrap();
         let report = mine.merge(theirs);
-        assert_eq!(report, ImportReport { characters_added: 1, comps_added: 1, comps_skipped: 1 });
+        assert_eq!(report, ImportReport { characters_added: 1, comps_added: 1, comps_skipped: 1, pity_added: 0 });
         assert_eq!(mine.find_comp("Main", Some("fgo")).unwrap().unwrap().2.units, vec!["Mash".to_string()]);
+    }
+
+    #[test]
+    fn pity_counters_survive_backup_and_are_not_overwritten() {
+        let mut theirs = Space::default();
+        theirs.set_pity("genshin", "character", 40, Some(true)).unwrap();
+        theirs.set_pity("genshin", "weapon", 12, None).unwrap();
+        assert_eq!(parse_import(&export_bytes(&theirs).unwrap()).unwrap(), theirs);
+        let mut mine = Space::default();
+        mine.set_pity("genshin", "character", 5, None).unwrap();
+        assert_eq!(mine.merge(theirs).pity_added, 1);
+        assert_eq!(mine.pity("genshin", "character").pulls, 5);
+        assert_eq!(mine.pity("genshin", "weapon").pulls, 12);
+        assert!(parse_import(br#"{"version":1,"games":{"genshin":{"pity":{"character":{"pulls":90}}}}}"#).is_err());
+        assert!(parse_import(br#"{"version":1,"games":{"fgo":{"pity":{"character":{"pulls":1}}}}}"#).is_err());
     }
 
     #[test]

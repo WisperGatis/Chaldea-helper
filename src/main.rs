@@ -28,6 +28,7 @@ mod notify;
 mod patchnotes;
 mod nte;
 mod pgr;
+mod pity;
 mod ptn;
 mod revenue;
 mod silverpalace;
