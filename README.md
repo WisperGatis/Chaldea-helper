@@ -138,7 +138,7 @@ cp .env.example .env   # then edit it
 | `FGO_BUNDLE_ID`, `FGO_STORE_COUNTRY` | no | Default `com.aniplex.fategrandorder` and `jp` |
 | `CHECK_INTERVAL_HOURS` | no | Default `3` (decimals OK) |
 | `ATLAS_CHECK` | no | Default `true` |
-| `ENABLE_COMMANDS` | no | Default `true`. Enables `/search`, `/ptn`, `/servant`, `/nikke`, `/student`, `/agent`, `/bd2`, `/genshin`, `/hi3`, `/hsr`, `/resonator`, `/arknights`, `/endfield`, `/azurlane`, `/nte`, `/detective`, `/morimens`, `/weapon`, `/tier-list`, `/patch-notes`, `/revenue`, `/events`, `/today` and `/config` (keeps a gateway connection open) |
+| `ENABLE_COMMANDS` | no | Default `true`. Enables `/search`, `/ptn`, `/servant`, `/materials`, `/nikke`, `/student`, `/agent`, `/bd2`, `/genshin`, `/hi3`, `/hsr`, `/resonator`, `/arknights`, `/endfield`, `/azurlane`, `/nte`, `/detective`, `/morimens`, `/weapon`, `/tier-list`, `/patch-notes`, `/revenue`, `/events`, `/today` and `/config` (keeps a gateway connection open) |
 | `NIKKE_CHECK` | no | Default `true` |
 | `MORIMENS_CHECK`, `MORIMENS_BUNDLE_ID`, `MORIMENS_STORE_COUNTRY` | no | Default `true`, `com.qookkagames.z1.hk` and `us` |
 | `SILVER_PALACE_CHECK`, `SILVER_PALACE_BUNDLE_ID`, `SILVER_PALACE_STORE_COUNTRY` | no | Default `true`, `com.elementagames.silverpalace.apple` and `us` |
@@ -171,6 +171,9 @@ cp .env.example .env   # then edit it
 Type `/servant` and start typing: autocomplete lists matching servants and all their variants (`ibu` → both Ibuki-Douji, `ibuki saber` narrows it; the Japanese name works too). The reply has the portrait, each skill and the NP, with their icons, cooldowns, NP card and rank. Works in servers and in DMs with the bot.
 
 Text source: official English from the NA server when the servant exists there. For JP-only servants the English is **generated for free from the game's structured effect data** (buff names, targets, turns, values for Lv1 → max). No paid APIs involved. Wording is approximate. Data and images come from [Atlas Academy](https://atlasacademy.io).
+
+## `/materials <name>`
+The materials and QP an **FGO** servant needs. By default it covers ascension 0 → 4 and all three skills 1 → 10. Narrow it with `ascension_from`, `ascension_to`, `skill_from` and `skill_to`, and add up to five append skills (over the same skill levels) with `append_skills`. The reply shows the total and each part. Costume unlocks are not counted. Data comes from Atlas Academy (NA, or JP for servants NA doesn't have yet).
 
 ## `/nikke <name>`
 

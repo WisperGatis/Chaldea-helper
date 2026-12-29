@@ -1,6 +1,7 @@
-//! Slash commands (gateway): /search (all games), /servant, /nikke, /student, /agent, /bd2, /genshin, /hi3, /hsr, /resonator, /arknights, /endfield, /azurlane, /nte, /detective, /limbus, /morimens, /r1999, /pgr, /uma, /gfl2, /e7, /gbf, /weapon, /tier-list, /patch-notes, /revenue, /silver-palace, /events, /today, /banner, /status and the userspace commands /space, /box, /comp, /comp-save, /comp-edit and /comp-delete.
+//! Slash commands (gateway): /search (all games), /servant, /materials, /nikke, /student, /agent, /bd2, /genshin, /hi3, /hsr, /resonator, /arknights, /endfield, /azurlane, /nte, /detective, /limbus, /morimens, /r1999, /pgr, /uma, /gfl2, /e7, /gbf, /weapon, /tier-list, /patch-notes, /revenue, /silver-palace, /events, /today, /banner, /status and the userspace commands /space, /box, /comp, /comp-save, /comp-edit and /comp-delete.
 use crate::arknights::{ArknightsEntry, ArknightsView};
 use crate::atlas::{self, Ability, ServantEntry, ServantView};
+use crate::materials;
 use crate::azurlane::{AzurLaneIndex, EquipView, ShipView};
 use crate::bd2::{self, Bd2Entry, Bd2View};
 use crate::bluearchive::{StudentEntry, StudentView};
@@ -405,6 +406,23 @@ impl EventHandler for Handler {
                     .required(true)
                     .set_autocomplete(true),
             );
+        let level_option = |name: &str, help: &str, min: u8, max: u8| {
+            CreateCommandOption::new(CommandOptionType::Integer, name, help)
+                .min_int_value(u64::from(min))
+                .max_int_value(u64::from(max))
+        };
+        let materials_cmd = CreateCommand::new("materials")
+            .description("Materials and QP to ascend an FGO servant and level its skills")
+            .add_option(
+                CreateCommandOption::new(CommandOptionType::String, "name", "Servant name, start typing to search")
+                    .required(true)
+                    .set_autocomplete(true),
+            )
+            .add_option(level_option("skill_from", "Current level of all three skills (default 1)", 1, materials::MAX_SKILL))
+            .add_option(level_option("skill_to", "Target level of all three skills (default 10)", 1, materials::MAX_SKILL))
+            .add_option(level_option("ascension_from", "Current ascension (default 0)", 0, materials::MAX_ASCENSION))
+            .add_option(level_option("ascension_to", "Target ascension (default 4)", 0, materials::MAX_ASCENSION))
+            .add_option(level_option("append_skills", "How many append skills to include, over the same levels (default 0)", 0, materials::MAX_APPENDS));
         let nikke_cmd = CreateCommand::new("nikke")
             .description("Show a Nikke's skills and burst (English, with icons)")
             .add_option(
@@ -891,7 +909,7 @@ impl EventHandler for Handler {
         match Command::set_global_commands(
             &ctx.http,
             vec![
-                cmd, nikke_cmd, student_cmd, agent_cmd, bd2_cmd, genshin_cmd, hi3_cmd, hsr_cmd, resonator_cmd,
+                cmd, materials_cmd, nikke_cmd, student_cmd, agent_cmd, bd2_cmd, genshin_cmd, hi3_cmd, hsr_cmd, resonator_cmd,
                 arknights_cmd, endfield_cmd, azurlane_cmd, nte_cmd, detective_cmd, limbus_cmd, r1999_cmd, ptn_cmd, pgr_cmd,
                 uma_cmd, gfl2_cmd, e7_cmd, gbf_cmd, morimens_cmd, weapon_cmd, search_cmd, tierlist_cmd, patch_cmd, revenue_cmd, silver_cmd, config_cmd, redeem_cmd,
                 events_cmd, today_cmd, watch_cmd, banner_cmd, status_cmd, space_cmd, box_cmd, comp_cmd, comp_save_cmd, comp_delete_cmd, comp_edit_cmd,
@@ -948,6 +966,7 @@ impl EventHandler for Handler {
                     // `/search` looks across every list. Its values are "key|value" (see `search_all`).
                     "search" => self.cross_game_choices(&q),
                     "gbf" => self.gbf_char_choices(&q).await,
+                    "materials" => self.cached_choices("servant", &q),
                     "revenue" => crate::revenue::autocomplete(&q),
                     "weapon" => {
                         // The subcommand the user picked decides which list to search.
@@ -1138,6 +1157,18 @@ impl EventHandler for Handler {
                 let reply = CreateInteractionResponseMessage::new().content(text).ephemeral(true).allowed_mentions(no_pings());
                 if let Err(e) = cmd.create_response(&ctx.http, CreateInteractionResponse::Message(reply)).await {
                     warn!("config reply failed: {e:#}");
+                }
+            }
+            Interaction::Command(cmd) if cmd.data.name == "materials" => {
+                if cmd.defer(&ctx.http).await.is_err() {
+                    return;
+                }
+                let edit = match self.materials(&cmd.data.options()).await {
+                    Ok(embed) => EditInteractionResponse::new().embed(embed),
+                    Err(msg) => EditInteractionResponse::new().content(msg),
+                };
+                if let Err(e) = cmd.edit_response(&ctx.http, edit.allowed_mentions(no_pings())).await {
+                    warn!("materials reply failed: {e:#}");
                 }
             }
             Interaction::Command(cmd) if matches!(cmd.data.name.as_str(), "servant" | "nikke" | "student" | "agent" | "bd2" | "genshin" | "hi3" | "hsr" | "resonator" | "arknights" | "endfield" | "azurlane" | "nte" | "detective" | "limbus" | "r1999" | "ptn" | "pgr" | "uma" | "gfl2" | "e7" | "gbf" | "morimens" | "weapon" | "search" | "tier-list" | "patch-notes" | "revenue" | "silver-palace") => {
@@ -2953,18 +2984,56 @@ impl Handler {
         }
     }
 
+    /// Numeric input is a collection number, anything else is a name search.
+    fn servant_number(&self, arg: &str) -> Result<u32, String> {
+        if let Ok(n) = arg.parse::<u32>() {
+            return Ok(n);
+        }
+        let list = self.servants.read().unwrap();
+        match search(&list, arg, 1).first() {
+            Some(s) => Ok(s.collection_no),
+            None => Err(format!("No servant found for `{arg}` (≧﹏≦)")),
+        }
+    }
+
+    /// `/materials`: item names come from NA, or from JP for servants NA doesn't have yet.
+    async fn materials(&self, options: &[ResolvedOption<'_>]) -> Result<CreateEmbed, String> {
+        let level = |name: &str| {
+            options.iter().find_map(|o| match o.value {
+                ResolvedValue::Integer(n) if o.name == name => u8::try_from(n).ok(),
+                _ => None,
+            })
+        };
+        let plan = materials::Plan::new(
+            level("ascension_from"),
+            level("ascension_to"),
+            level("skill_from"),
+            level("skill_to"),
+            level("append_skills"),
+        )?;
+        let no = self.servant_number(str_opt(options, "name").unwrap_or_default())?;
+        let (servant, region) = match atlas::fetch_nice(&self.http, "NA", no).await {
+            Ok(Some(v)) => (v, "NA"),
+            _ => match atlas::fetch_nice(&self.http, "JP", no).await {
+                Ok(Some(v)) => (v, "JP"),
+                Ok(None) => return Err("Servant not found in the Atlas Academy database.".into()),
+                Err(e) => {
+                    warn!("atlas fetch failed: {e:#}");
+                    return Err("Atlas Academy didn't answer, try again in a moment (╥﹏╥)".into());
+                }
+            },
+        };
+        let mut view = atlas::view(&servant, region);
+        // The list's name is the one the dropdown showed (translated, and unique when names clash).
+        if let Some(e) = self.servants.read().unwrap().iter().find(|e| e.collection_no == no) {
+            view.name = e.name.clone();
+        }
+        Ok(materials_embed(&view, plan, &materials::totals(&servant, plan), region))
+    }
+
     /// Servant lookup. Numeric input is a collection number, anything else is a name search.
     async fn servant(&self, arg: &str) -> Result<Vec<CreateEmbed>, String> {
-        let no = match arg.parse::<u32>() {
-            Ok(n) => n,
-            Err(_) => {
-                let list = self.servants.read().unwrap();
-                match search(&list, arg, 1).first() {
-                    Some(s) => s.collection_no,
-                    None => return Err(format!("No servant found for `{arg}` (≧﹏≦)")),
-                }
-            }
-        };
+        let no = self.servant_number(arg)?;
 
         // Prefer official English (NA); fall back to JP with text generated from game data.
         let (mut view, official) = match atlas::fetch_nice(&self.http, "NA", no).await {
@@ -3020,6 +3089,32 @@ fn embeds(v: &ServantView, note: &str) -> Vec<CreateEmbed> {
     for a in &v.nps { push("NP", a); }
     out.truncate(10);
     out
+}
+
+/// Builds the `/materials` reply: the total in the description, then what each part costs.
+fn materials_embed(v: &ServantView, plan: materials::Plan, t: &materials::Totals, region: &str) -> CreateEmbed {
+    let (a, s) = (plan.ascension, plan.skill);
+    let note = if region == "NA" { "NA server data" } else { "JP server data (not on NA yet) · some item names may be Japanese" };
+    let mut embed = CreateEmbed::new()
+        .title(trunc(&format!("Materials: {}", v.name), 255))
+        .url(&v.url)
+        .description(trunc(&format!("**Total**\n{}", t.total.lines()), 3000))
+        .colour(0xE5B93C)
+        .footer(CreateEmbedFooter::new(note));
+    if let Some(thumb) = &v.thumb {
+        embed = embed.thumbnail(thumb);
+    }
+    let mut parts = vec![
+        (format!("Ascension {} → {}", a.0, a.1), &t.ascension),
+        (format!("3 skills {} → {}", s.0, s.1), &t.skills),
+    ];
+    if plan.appends > 0 {
+        parts.push((format!("{} append skill(s) {} → {}", plan.appends, plan.append.0, plan.append.1), &t.appends));
+    }
+    for (name, cost) in parts {
+        embed = embed.field(name, trunc(&cost.lines(), 900), true);
+    }
+    embed
 }
 
 /// Builds the HI3 embed. Field texts are cut down with `budget_lengths` so the whole embed stays

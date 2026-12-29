@@ -22,6 +22,7 @@ mod codes;
 mod detective;
 mod hsr;
 mod limbus;
+mod materials;
 mod morimens;
 mod nikke;
 mod notify;
