@@ -1,15 +1,9 @@
 {
   "games": {
     "arknights": {
-      "fetched_at": 1798209804,
+      "fetched_at": 1798477250,
       "pending": false,
       "events": [
-        {
-          "id": "act9switch",
-          "name": "Friendship Sign-In Event",
-          "start": 1797508800,
-          "end": 1798369199
-        },
         {
           "id": "act43sre",
           "name": "Act or Die - Rerun",
@@ -18,12 +12,12 @@
         }
       ],
       "announced": [
-        "act9switch"
+        "act43sre"
       ],
       "warned_end": []
     },
     "azurlane": {
-      "fetched_at": 1798209804,
+      "fetched_at": 1798477250,
       "pending": false,
       "events": [
         {
@@ -39,7 +33,7 @@
       "warned_end": []
     },
     "bluearchive": {
-      "fetched_at": 1798209804,
+      "fetched_at": 1798477250,
       "pending": false,
       "events": [
         {
@@ -61,7 +55,7 @@
       "warned_end": []
     },
     "endfield": {
-      "fetched_at": 1798209804,
+      "fetched_at": 1798477250,
       "pending": false,
       "events": [
         {
@@ -77,7 +71,7 @@
       "warned_end": []
     },
     "fgo": {
-      "fetched_at": 1798209804,
+      "fetched_at": 1798477250,
       "pending": false,
       "events": [
         {
@@ -93,7 +87,7 @@
       "warned_end": []
     },
     "genshin": {
-      "fetched_at": 1798209804,
+      "fetched_at": 1798477250,
       "pending": false,
       "events": [
         {
@@ -109,7 +103,7 @@
       "warned_end": []
     },
     "hsr": {
-      "fetched_at": 1798209804,
+      "fetched_at": 1798477250,
       "pending": false,
       "events": [
         {
@@ -132,7 +126,7 @@
       "warned_end": []
     },
     "limbus": {
-      "fetched_at": 1798209804,
+      "fetched_at": 1798477250,
       "pending": false,
       "events": [
         {
@@ -162,7 +156,7 @@
       "warned_end": []
     },
     "morimens": {
-      "fetched_at": 1798209804,
+      "fetched_at": 1798477250,
       "pending": false,
       "events": [
         {
@@ -234,7 +228,7 @@
       "warned_end": []
     },
     "nikke": {
-      "fetched_at": 1798209804,
+      "fetched_at": 1798477250,
       "pending": false,
       "events": [
         {
@@ -250,7 +244,7 @@
       "warned_end": []
     },
     "wuwa": {
-      "fetched_at": 1798209804,
+      "fetched_at": 1798477250,
       "pending": false,
       "events": [],
       "announced": [],
